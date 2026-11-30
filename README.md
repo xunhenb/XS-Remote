@@ -1,2 +1,22 @@
-# XS-Remote
-XS远控（XS Remote）是一款开源免费的远程协助工具，致力于提供安全、简单、高效的远程桌面访问与远程支持能力。它支持屏幕共享、远程控制和远程协助等常见场景，可用于个人或团队进行远程技术支持、协作沟通与设备管理。项目代码完全开源、透明可审计，无需付费授权
+# 开发证书
+
+本目录的 `server.crt` / `server.key` 只用于本机 TLS 回环测试：
+
+- 自签 CA，SAN 为 `localhost` 和 `xs-remote.local`
+- 有效期 3 年
+- 私钥 `server.key` 是开发密钥，**严禁用于公网生产**
+
+生产部署请使用受信任 CA 签发的证书链和私钥：
+
+```text
+server.crt = fullchain.pem
+server.key = privkey.pem
+```
+
+生成开发证书：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ..\deploy\gen-dev-cert.ps1
+```
+
+客户端测试时把 `tlsCaFile` 指向本目录的 `server.crt`，或把 CA 安装到系统信任存储。

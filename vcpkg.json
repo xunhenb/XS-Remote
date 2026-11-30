@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "remote-assist",
+  "version-string": "0.2.0",
+  "description": "Authorized-device remote assistance client and relay server for Windows 10/11 x64.",
+  "builtin-baseline": "ba33ef1a2fb3c6519e819cd767bb8fd1677f1323",
+  "dependencies": [
+    {
+      "name": "imgui",
+      "features": [
+        "dx11-binding",
+        "win32-binding"
+      ]
+    },
+    "spdlog",
+    "fmt",
+    "nlohmann-json",
+    {
+      "name": "asio",
+      "features": [
+        "openssl"
+      ]
+    },
+    "openssl",
+    "libjpeg-turbo",
+    "kcp",
+    "wil"
+  ]
+}
