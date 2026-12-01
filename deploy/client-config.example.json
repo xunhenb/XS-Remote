@@ -1,0 +1,16 @@
+{
+  "serverHost": "remote.example.com",
+  "serverPort": 8443,
+  "tlsEnabled": true,
+  "tlsCaFile": "C:\\XS-Remote\\certs\\cacert.pem",
+  "tlsServerName": "remote.example.com",
+  "tlsInsecure": false,
+  "forceRelay": true,
+  "udpPortStart": 41000,
+  "udpPortEnd": 41050,
+  "jpegQuality": 75,
+  "fps": 30,
+  "theme": "dark",
+  "requireConsent": true,
+  "clipboardSync": true
+}
