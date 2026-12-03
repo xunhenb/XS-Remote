@@ -71,6 +71,7 @@ private:
     void drawIncomingRequest();
     void drawSessionOverlay();
     void drawFileTransferWindow();
+    void drawDialogLayer();
     [[nodiscard]] std::vector<std::filesystem::path> chooseFiles();
     [[nodiscard]] std::filesystem::path chooseFolder();
     void setupTray();
@@ -161,6 +162,13 @@ private:
     int m_monitorCount = 1;
     int m_sessionQuality = 75;
     int m_sessionFps = 30;
+
+    // 仅影响绘制的界面状态：屏幕切换进度、设置页当前分页与开合动画。
+    int m_uiScreenId = -1;
+    float m_uiScreenT = 1.0f;
+    int m_settingsTab = 0;
+    float m_deviceScroll = 0.0f;
+    float m_settingsOpen = 0.0f;
 
     bool m_imguiContextCreated = false;
     bool m_imguiWin32Initialized = false;

@@ -23,7 +23,7 @@ struct ClientConfig {
     bool rememberPassword = false;
 
     bool autoStart = false;
-    bool minimizeToTray = true;
+    bool minimizeToTray = false;
     bool closeToTray = true;
 
     bool forceRelay = false;
@@ -36,7 +36,9 @@ struct ClientConfig {
     int fps = 30;
     int captureScalePercent = 100;
 
-    std::string theme = "dark";
+    std::string theme = "light";
+    bool useBackground = false;
+    int uiRevision = 0;
     std::string backgroundPath;
     float blurRadius = 12.0f;
     float overlayOpacity = 0.45f;

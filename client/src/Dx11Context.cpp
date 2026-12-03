@@ -7,6 +7,9 @@
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/spdlog.h>
 
+#include "ra/common/Platform.h"
+#include <spdlog/spdlog.h>
+
 namespace ra::client {
 namespace {
 
@@ -128,26 +131,55 @@ common::Result<void> Dx11Context::createSwapChain(HWND hwnd) {
             "IDXGIAdapter::GetParent(IDXGIFactory2) failed: " + hresultText(result));
     }
 
-    DXGI_SWAP_CHAIN_DESC1 description{};
-    description.Width = m_width;
-    description.Height = m_height;
-    description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    description.Stereo = FALSE;
-    description.SampleDesc.Count = 1;
-    description.SampleDesc.Quality = 0;
-    description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    description.BufferCount = 2;
-    description.Scaling = DXGI_SCALING_STRETCH;
-    description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    description.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-    description.Flags = 0;
+    // Win8+ 优先 flip-model；Win7 只支持老式 DISCARD 交换链。
+    if (common::isWindows8OrGreater()) {
+        DXGI_SWAP_CHAIN_DESC1 description{};
+        description.Width = m_width;
+        description.Height = m_height;
+        description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        description.Stereo = FALSE;
+        description.SampleDesc.Count = 1;
+        description.SampleDesc.Quality = 0;
+        description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        description.BufferCount = 2;
+        description.Scaling = DXGI_SCALING_STRETCH;
+        description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        description.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        description.Flags = 0;
 
-    result = factory->CreateSwapChainForHwnd(
-        m_device.Get(), hwnd, &description, nullptr, nullptr,
-        m_swapChain.GetAddressOf());
-    if (FAILED(result) || m_swapChain == nullptr) {
-        return common::Result<void>::failure(
-            "CreateSwapChainForHwnd failed: " + hresultText(result));
+        common::ComPtr<IDXGISwapChain1> chain;
+        result = factory->CreateSwapChainForHwnd(
+            m_device.Get(), hwnd, &description, nullptr, nullptr,
+            chain.GetAddressOf());
+        if (SUCCEEDED(result) && chain) {
+            m_swapChain.Attach(chain.Detach());
+        } else {
+            spdlog::warn("flip-model swap chain failed (0x{:08X}), using Win7 path",
+                         static_cast<std::uint32_t>(result));
+        }
+    }
+
+    if (!m_swapChain) {
+        DXGI_SWAP_CHAIN_DESC description{};
+        description.BufferCount = 1;
+        description.BufferDesc.Width = m_width;
+        description.BufferDesc.Height = m_height;
+        description.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        description.BufferDesc.RefreshRate.Numerator = 60;
+        description.BufferDesc.RefreshRate.Denominator = 1;
+        description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        description.OutputWindow = hwnd;
+        description.SampleDesc.Count = 1;
+        description.Windowed = TRUE;
+        description.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        common::ComPtr<IDXGISwapChain> chain;
+        result = factory->CreateSwapChain(m_device.Get(), &description,
+                                          chain.GetAddressOf());
+        if (FAILED(result) || !chain) {
+            return common::Result<void>::failure(
+                "CreateSwapChain failed: " + hresultText(result));
+        }
+        m_swapChain = chain;
     }
 
     // Alt+Enter 由我们自己控制，避免 DXGI 私自切换全屏。

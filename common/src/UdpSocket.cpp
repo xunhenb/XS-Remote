@@ -50,6 +50,14 @@ Result<void> UdpSocket::open(std::uint16_t preferredPort) {
         return Result<void>::failure(fmt::format("socket() failed: {}", ::WSAGetLastError()));
     }
 
+    int receiveBuffer = 4 * 1024 * 1024;
+    ::setsockopt(m_socket, SOL_SOCKET, SO_RCVBUF,
+                 reinterpret_cast<const char*>(&receiveBuffer),
+                 sizeof(receiveBuffer));
+    int sendBuffer = 1024 * 1024;
+    ::setsockopt(m_socket, SOL_SOCKET, SO_SNDBUF,
+                 reinterpret_cast<const char*>(&sendBuffer), sizeof(sendBuffer));
+
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -106,6 +114,14 @@ Result<void> UdpSocket::sendTo(
     if (endpoint.ip.empty() || endpoint.port == 0) {
         return Result<void>::failure("invalid UDP endpoint");
     }
+
+    int receiveBuffer = 4 * 1024 * 1024;
+    ::setsockopt(m_socket, SOL_SOCKET, SO_RCVBUF,
+                 reinterpret_cast<const char*>(&receiveBuffer),
+                 sizeof(receiveBuffer));
+    int sendBuffer = 1024 * 1024;
+    ::setsockopt(m_socket, SOL_SOCKET, SO_SNDBUF,
+                 reinterpret_cast<const char*>(&sendBuffer), sizeof(sendBuffer));
 
     sockaddr_in address{};
     address.sin_family = AF_INET;

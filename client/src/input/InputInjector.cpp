@@ -154,6 +154,7 @@ void InputInjector::apply(const InputEvent& event) {
             setMonitor(event.data);
             break;
         case InputEventType::VideoConfig:
+        case InputEventType::ReceiverReport:
             break;
     }
 }

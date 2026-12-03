@@ -113,15 +113,49 @@ void Win32Window::hide() {
 
 void Win32Window::showWindow() {
     if (m_hwnd != nullptr) {
-        ::ShowWindow(m_hwnd, SW_SHOWMAXIMIZED);
+        // SW_RESTORE 会回到最小化/最大化之前的状态，托盘唤起时不会强迫全屏。
+        ::ShowWindow(m_hwnd, SW_RESTORE);
         ::SetForegroundWindow(m_hwnd);
     }
 }
 
 void Win32Window::minimize() {
     if (m_hwnd != nullptr) {
+        ::ShowWindow(m_hwnd, SW_MINIMIZE);
+    }
+}
+
+void Win32Window::hideToTray() {
+    if (m_hwnd != nullptr) {
         ::ShowWindow(m_hwnd, SW_HIDE);
     }
+}
+
+void Win32Window::maximize() {
+    if (m_hwnd != nullptr) {
+        ::ShowWindow(m_hwnd, SW_MAXIMIZE);
+    }
+}
+
+void Win32Window::restore() {
+    if (m_hwnd != nullptr) {
+        ::ShowWindow(m_hwnd, SW_RESTORE);
+    }
+}
+
+void Win32Window::toggleMaximize() {
+    if (m_hwnd == nullptr) {
+        return;
+    }
+    if (::IsZoomed(m_hwnd) != FALSE) {
+        ::ShowWindow(m_hwnd, SW_RESTORE);
+    } else {
+        ::ShowWindow(m_hwnd, SW_MAXIMIZE);
+    }
+}
+
+bool Win32Window::maximized() const noexcept {
+    return m_hwnd != nullptr && ::IsZoomed(m_hwnd) != FALSE;
 }
 
 void Win32Window::startDrag() {

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 # XS Remote：Windows 10/11 x64 远程协助工程。
 # 说明：阶段 1 只构建公共基础库、ImGui/DX11 客户端骨架与 asio 服务端监听器。
-project(XSRemote VERSION 0.2.0 LANGUAGES CXX)
+project(XSRemote VERSION 1.1.0 LANGUAGES CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "XS Remote 仅支持 Windows。")
@@ -71,6 +71,7 @@ target_sources(ra_common
         common/src/Logging.cpp
         common/src/MediaProtocol.cpp
         common/src/Paths.cpp
+        common/src/Platform.cpp
         common/src/Protocol.cpp
         common/src/Text.cpp
         common/src/UdpSocket.cpp
@@ -83,6 +84,7 @@ target_sources(ra_common
         common/include/ra/common/MediaProtocol.h
         common/include/ra/common/Models.h
         common/include/ra/common/Paths.h
+        common/include/ra/common/Platform.h
         common/include/ra/common/Protocol.h
         common/include/ra/common/Result.h
         common/include/ra/common/UdpSocket.h
@@ -131,13 +133,18 @@ if(RA_BUILD_CLIENT)
             client/src/ClientApp.cpp
             client/src/Dx11Context.cpp
             client/src/Win32Window.cpp
-            client/src/ui/MainView.cpp
             client/src/NetworkClient.cpp
             client/src/session/RemoteSession.cpp
             client/src/VideoTexture.cpp
             client/src/ui/BackgroundRenderer.cpp
+            client/src/ui/ClientScreens.cpp
+            client/src/ui/UiKit.cpp
+            client/src/ui/UiTheme.cpp
             client/src/capture/DesktopDuplicator.cpp
             client/src/codec/JpegCodec.cpp
+            client/src/codec/H264Codec.cpp
+            client/src/codec/OpenH264Encoder.cpp
+            client/src/codec/VideoEncoderFactory.cpp
             client/src/input/InputCodec.cpp
             client/src/input/InputInjector.cpp
             client/src/net/KcpChannel.cpp
@@ -146,14 +153,18 @@ if(RA_BUILD_CLIENT)
             client/include/ra/client/ClientApp.h
             client/include/ra/client/Dx11Context.h
             client/include/ra/client/Win32Window.h
-            client/src/ui/MainView.h
             client/include/ra/client/NetworkClient.h
             client/src/session/RemoteSession.h
             client/src/VideoTexture.h
             client/src/ui/BackgroundRenderer.h
+            client/src/ui/UiKit.h
+            client/src/ui/UiTheme.h
             client/src/capture/DesktopDuplicator.h
             client/src/codec/IVideoEncoder.h
             client/src/codec/JpegCodec.h
+            client/src/codec/H264Codec.h
+            client/src/codec/OpenH264Encoder.h
+            client/src/codec/VideoEncoderFactory.h
             client/src/input/InputCodec.h
             client/src/input/InputInjector.h
             client/src/net/KcpChannel.h
@@ -169,6 +180,8 @@ if(RA_BUILD_CLIENT)
         ra_common
         imgui::imgui
         kcp::kcp
+        mfplat
+        mfuuid
         d3d11
         dxgi
         dwmapi
@@ -208,7 +221,8 @@ endif()
 # server：asio 异步 TCP 监听
 # ---------------------------------------------------------------------------
 if(RA_BUILD_SERVER)
-    add_executable(ra_server)
+    # GUI 子系统：双击或服务方式启动都不弹 cmd 窗口，管理走网页控制台。
+    add_executable(ra_server WIN32)
     set_target_properties(ra_server PROPERTIES
         OUTPUT_NAME "XS Remote Server"
         FOLDER "server"
@@ -222,12 +236,15 @@ if(RA_BUILD_SERVER)
             server/src/ServerOptions.cpp
             server/src/AccountStore.cpp
             server/src/RelayServer.cpp
+            server/src/AdminHttpServer.cpp
         PUBLIC
             server/include/ra/server/AccountStore.h
             server/include/ra/server/Connection.h
             server/include/ra/server/RelayServer.h
             server/include/ra/server/ServerApp.h
             server/include/ra/server/ServerOptions.h
+            server/include/ra/server/AdminHttpServer.h
+            server/include/ra/server/AdminConsoleHtml.h
     )
 
     target_include_directories(ra_server PRIVATE
@@ -241,6 +258,7 @@ if(RA_BUILD_SERVER)
         mswsock
         shell32
         ole32
+        user32
     )
 
     target_compile_definitions(ra_server PRIVATE

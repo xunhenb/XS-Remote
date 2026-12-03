@@ -43,6 +43,10 @@ public:
     void run();
     void requestStop();
 
+    // 网页控制台用：状态快照与管理命令。都可以从非 io 线程调用。
+    [[nodiscard]] nlohmann::json adminSnapshot() const;
+    [[nodiscard]] std::string runAdminCommand(const std::string& command);
+
 private:
     struct AuthState {
         std::string username;
@@ -116,7 +120,7 @@ private:
     void sweepDevices(const std::error_code& error);
     void startAdminTimer();
     void pollAdminConsole(const std::error_code& error);
-    void executeAdminCommand(std::string_view command);
+    [[nodiscard]] std::string executeAdminCommand(std::string_view command);
 
     void loadDevices();
     common::Result<void> saveDevices();
@@ -146,6 +150,8 @@ private:
     std::vector<std::thread> m_threads;
     std::string m_adminInput;
     std::uint16_t m_relayPort = 0;
+    std::chrono::steady_clock::time_point m_startedAt;
+    std::string m_startedAtIso;
 };
 
 }  // namespace ra::server

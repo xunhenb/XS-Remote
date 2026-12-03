@@ -13,6 +13,7 @@ enum class InputEventType : std::uint8_t {
     Key = 4,
     MonitorSelect = 5,
     VideoConfig = 6,
+    ReceiverReport = 7,
 };
 
 struct InputEvent {

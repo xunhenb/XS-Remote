@@ -23,7 +23,7 @@ $jsonRoot = Join-Path $DepsRoot 'include'
 
 $commonSources = @(
     'common/src/Config.cpp', 'common/src/Crypto.cpp', 'common/src/Logging.cpp',
-    'common/src/MediaProtocol.cpp', 'common/src/Paths.cpp', 'common/src/Protocol.cpp',
+    'common/src/MediaProtocol.cpp', 'common/src/Paths.cpp', 'common/src/Platform.cpp', 'common/src/Protocol.cpp',
     'common/src/Text.cpp', 'common/src/UdpSocket.cpp', 'common/src/TlsProxy.cpp'
 ) | ForEach-Object { Join-Path $root $_ }
 
@@ -45,8 +45,10 @@ function Build-Client {
         'client/src/main.cpp', 'client/src/ClientApp.cpp', 'client/src/Dx11Context.cpp',
         'client/src/Win32Window.cpp', 'client/src/NetworkClient.cpp',
         'client/src/session/RemoteSession.cpp',
-        'client/src/VideoTexture.cpp', 'client/src/ui/BackgroundRenderer.cpp', 'client/src/capture/DesktopDuplicator.cpp',
-        'client/src/codec/JpegCodec.cpp', 'client/src/input/InputCodec.cpp',
+        'client/src/VideoTexture.cpp', 'client/src/ui/BackgroundRenderer.cpp',
+        'client/src/ui/UiTheme.cpp', 'client/src/ui/UiKit.cpp',
+        'client/src/ui/ClientScreens.cpp', 'client/src/capture/DesktopDuplicator.cpp',
+        'client/src/codec/JpegCodec.cpp', 'client/src/codec/H264Codec.cpp', 'client/src/codec/OpenH264Encoder.cpp', 'client/src/codec/VideoEncoderFactory.cpp', 'client/src/input/InputCodec.cpp',
         'client/src/input/InputInjector.cpp', 'client/src/net/KcpChannel.cpp',
         'client/src/files/FileTransferService.cpp'
     ) | ForEach-Object { Join-Path $root $_ }
@@ -68,7 +70,7 @@ function Build-Client {
         '-I', (Join-Path $root 'client/include'), '-I', (Join-Path $root 'client/src'),
         '-I', $imgui, '-I', (Join-Path $imgui 'backends'), '-I', $kcpRoot) +
         $sources + $commonSources + $imguiSources + @($kcpObject,
-        '-ld3d11', '-ldxgi', '-ldwmapi', '-ld3dcompiler_47', '-lgdi32', '-luser32',
+        '-lmfplat', '-ld3d11', '-ldxgi', '-ldwmapi', '-ld3dcompiler_47', '-lgdi32', '-luser32',
         '-lole32', '-luuid', '-lshell32', '-lws2_32', '-lmswsock', '-lbcrypt',
         '-lcrypt32', '-lwindowscodecs', '-lcomdlg32', '-o', (Join-Path $OutputRoot 'XS Remote.exe'))
     & $zig @arguments
@@ -79,13 +81,14 @@ function Build-Server {
     $sources = @(
         'server/src/main.cpp', 'server/src/ServerApp.cpp', 'server/src/Connection.cpp',
         'server/src/ServerOptions.cpp', 'server/src/AccountStore.cpp',
-        'server/src/RelayServer.cpp'
+        'server/src/RelayServer.cpp', 'server/src/AdminHttpServer.cpp'
     ) | ForEach-Object { Join-Path $root $_ }
-    $arguments = @('c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O1') +
+    $arguments = @('c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O1',
+        '-Wl,--subsystem,windows') +
         $defines + $includes + @('-I', (Join-Path $root 'server/include')) +
         $sources + $commonSources + @(
         '-lws2_32', '-lmswsock', '-lbcrypt', '-lcrypt32', '-ladvapi32', '-lole32', '-luuid',
-        '-lshell32', '-o', (Join-Path $OutputRoot 'XS Remote Server.exe'))
+        '-lshell32', '-luser32', '-o', (Join-Path $OutputRoot 'XS Remote Server.exe'))
     & $zig @arguments
     if ($LASTEXITCODE -ne 0) { throw "server build failed: $LASTEXITCODE" }
 }

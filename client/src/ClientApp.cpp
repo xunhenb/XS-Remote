@@ -27,15 +27,17 @@
 #include "ra/common/Crypto.h"
 #include "ra/common/Logging.h"
 #include "ra/common/Paths.h"
+#include "ra/common/Platform.h"
 #include "ra/common/TlsProxy.h"
 #include "ra/common/Text.h"
 #include "VideoTexture.h"
 #include "ui/BackgroundRenderer.h"
+#include "ui/UiTheme.h"
 #include "files/FileTransferService.h"
 #include "session/RemoteSession.h"
 
 #ifndef RA_VERSION
-#define RA_VERSION "0.2.0"
+#define RA_VERSION "1.1.0"
 #endif
 
 namespace ra::client {
@@ -115,93 +117,6 @@ constexpr int kIdleSleepMilliseconds = 8;
 constexpr auto kHeartbeatInterval = std::chrono::seconds(10);
 constexpr auto kReconnectInterval = std::chrono::seconds(3);
 
-void applyTheme(bool dark, std::uint32_t accentColor) {
-    if (dark) {
-        ImGui::StyleColorsDark();
-    } else {
-        ImGui::StyleColorsLight();
-    }
-
-    const float accentR = ((accentColor >> 16) & 0xFF) / 255.0f;
-    const float accentG = ((accentColor >> 8) & 0xFF) / 255.0f;
-    const float accentB = (accentColor & 0xFF) / 255.0f;
-
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 14.0f;
-    style.ChildRounding = 10.0f;
-    style.FrameRounding = 6.0f;
-    style.PopupRounding = 8.0f;
-    style.ScrollbarRounding = 8.0f;
-    style.GrabRounding = 6.0f;
-    style.WindowPadding = ImVec2(20.0f, 18.0f);
-    style.FramePadding = ImVec2(12.0f, 8.0f);
-    style.ItemSpacing = ImVec2(10.0f, 9.0f);
-    style.WindowBorderSize = 1.0f;
-    style.FrameBorderSize = 0.0f;
-    style.GrabMinSize = 10.0f;
-
-    const ImVec4 accent(accentR, accentG, accentB, 1.0f);
-    style.Colors[ImGuiCol_CheckMark] = accent;
-    style.Colors[ImGuiCol_SliderGrab] = accent;
-    style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(
-        std::min(1.0f, accentR + 0.15f), std::min(1.0f, accentG + 0.15f),
-        std::min(1.0f, accentB + 0.15f), 1.0f);
-
-    if (dark) {
-        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.043f, 0.055f, 0.075f, 0.98f);
-        style.Colors[ImGuiCol_Border] = ImVec4(0.16f, 0.20f, 0.27f, 1.0f);
-        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.085f, 0.105f, 0.14f, 1.0f);
-        style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.12f, 0.15f, 0.20f, 1.0f);
-        style.Colors[ImGuiCol_Button] = ImVec4(0.10f, 0.14f, 0.20f, 1.0f);
-        style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.14f, 0.23f, 0.35f, 1.0f);
-        style.Colors[ImGuiCol_ButtonActive] = ImVec4(0.18f, 0.31f, 0.48f, 1.0f);
-        style.Colors[ImGuiCol_Header] = ImVec4(0.12f, 0.18f, 0.27f, 1.0f);
-        style.Colors[ImGuiCol_Text] = ImVec4(0.90f, 0.93f, 0.97f, 1.0f);
-        style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.47f, 0.54f, 0.64f, 1.0f);
-    } else {
-        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.96f, 0.97f, 0.99f, 0.98f);
-        style.Colors[ImGuiCol_Border] = ImVec4(0.80f, 0.83f, 0.88f, 1.0f);
-        style.Colors[ImGuiCol_FrameBg] = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
-        style.Colors[ImGuiCol_Button] = ImVec4(0.90f, 0.93f, 0.97f, 1.0f);
-        style.Colors[ImGuiCol_Text] = ImVec4(0.10f, 0.13f, 0.18f, 1.0f);
-        style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.42f, 0.47f, 0.55f, 1.0f);
-    }
-}
-
-void loadDefaultFont() {
-    ImGuiIO& io = ImGui::GetIO();
-    wchar_t windowsDirectory[MAX_PATH]{};
-    const UINT length = ::GetWindowsDirectoryW(windowsDirectory, MAX_PATH);
-    if (length > 0 && length < MAX_PATH) {
-        const std::filesystem::path fontDirectory =
-            std::filesystem::path(windowsDirectory) / L"Fonts";
-        const wchar_t* chineseFonts[] = {L"msyh.ttc", L"msyhbd.ttc", L"simhei.ttf",
-                                         L"simsun.ttc"};
-        for (const wchar_t* name : chineseFonts) {
-            const std::filesystem::path fontPath = fontDirectory / name;
-            if (!std::filesystem::exists(fontPath)) {
-                continue;
-            }
-            ImFontConfig config;
-            config.OversampleH = 2;
-            config.OversampleV = 1;
-            config.PixelSnapH = true;
-            config.GlyphRanges = io.Fonts->GetGlyphRangesChineseSimplifiedCommon();
-            if (io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 18.0f,
-                                             &config) != nullptr) {
-                spdlog::info("UI font: {}", fontPath.string());
-                return;
-            }
-        }
-        const std::filesystem::path latinFont = fontDirectory / L"segoeui.ttf";
-        if (io.Fonts->AddFontFromFileTTF(latinFont.string().c_str(), 18.0f) !=
-            nullptr) {
-            return;
-        }
-    }
-    io.Fonts->AddFontDefault();
-}
-
 std::wstring computerName() {
     wchar_t buffer[MAX_COMPUTERNAME_LENGTH + 1]{};
     DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
@@ -226,16 +141,6 @@ std::string osDescription() {
         }
     }
     return "Windows";
-}
-
-bool inputString(const char* label, std::string& value, ImGuiInputTextFlags flags = 0) {
-    char buffer[512]{};
-    std::strncpy(buffer, value.c_str(), sizeof(buffer) - 1);
-    if (ImGui::InputText(label, buffer, sizeof(buffer), flags)) {
-        value = buffer;
-        return true;
-    }
-    return false;
 }
 
 void setClipboardText(const std::string& text) {
@@ -330,6 +235,17 @@ int ClientApp::run(HINSTANCE instance, int showCommand) {
     } else {
         spdlog::warn("client config load failed: {}", config.error());
     }
+    // 1.x 旧配置默认是深色 + 背景图；新界面默认纯白，老配置迁移一次。
+    if (m_config.uiRevision < 1) {
+        m_config.uiRevision = 1;
+        m_config.theme = "light";
+        m_config.useBackground = false;
+    }
+    // 标题栏有了真正的“最小化”按钮：默认最小化到任务栏，托盘行为可在设置里打开。
+    if (m_config.uiRevision < 2) {
+        m_config.uiRevision = 2;
+        m_config.minimizeToTray = false;
+    }
     if (m_config.deviceId.empty()) {
         m_config.deviceId = common::randomUuid();
     }
@@ -342,7 +258,8 @@ int ClientApp::run(HINSTANCE instance, int showCommand) {
     m_sessionQuality = m_config.jpegQuality;
     m_sessionFps = m_config.fps;
 
-    spdlog::info("XS Remote 客户端 {} 启动", RA_VERSION);
+    spdlog::info("XS Remote 客户端 {} 启动，平台 {}", RA_VERSION,
+                 common::platformSummary());
     int exitCode = 1;
     try {
         const auto initialized = initialize(instance, showCommand);
@@ -424,8 +341,8 @@ common::Result<void> ClientApp::initialize(HINSTANCE instance, int showCommand) 
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    loadDefaultFont();
-    applyTheme(m_config.theme != "light", m_config.accentColor);
+    ui::LoadFonts();
+    ui::ApplyTheme(m_config.theme != "light", m_config.accentColor);
 
     if (!ImGui_ImplWin32_Init(m_window.handle())) {
         return common::Result<void>::failure("ImGui Win32 backend initialization failed");
@@ -929,6 +846,8 @@ void ClientApp::startSession(const nlohmann::json& response, bool controlled) {
         options.relayToken = response["relay"].value("token", 0u);
     }
     options.forceRelay = response.value("forceRelay", m_config.forceRelay);
+    options.maxBitrateKbps =
+        std::max(500, m_config.maxBitrateMbps * 1000);
 
     if (m_session) {
         m_session->stop();
@@ -945,6 +864,11 @@ void ClientApp::startSession(const nlohmann::json& response, bool controlled) {
         m_sessionStatus = std::move(status);
     });
     m_session->start();
+    // 把本端的画质/帧率同步给被控端（被控端据此调编码器）。
+    if (!controlled) {
+        m_session->setQuality(m_sessionQuality);
+        m_session->setFps(m_sessionFps);
+    }
     m_sessionActive = true;
     m_sessionControlled = controlled;
     m_lastClipboard.clear();
@@ -1020,712 +944,6 @@ void ClientApp::updateSelfDeviceJson() {
     m_self.udpPort = m_udp ? m_udp->localPort() : 0;
 }
 
-void ClientApp::drawUi() {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImDrawList* background = ImGui::GetBackgroundDrawList();
-    const ImVec2 workMin = viewport->WorkPos;
-    const ImVec2 workMax(viewport->WorkPos.x + viewport->WorkSize.x,
-                         viewport->WorkPos.y + viewport->WorkSize.y);
-    if (m_background && m_background->valid()) {
-        background->AddImage(m_background->textureId(), workMin, workMax);
-        const int alpha = static_cast<int>(
-            std::clamp(m_config.overlayOpacity, 0.0f, 1.0f) * 255.0f);
-        background->AddRectFilled(
-            workMin, workMax,
-            m_config.theme == "light" ? IM_COL32(245, 247, 250, alpha)
-                                      : IM_COL32(4, 7, 13, alpha));
-    } else {
-        const ImU32 top = m_config.theme == "light" ? IM_COL32(238, 242, 248, 255)
-                                                    : IM_COL32(7, 12, 22, 255);
-        const ImU32 bottom = m_config.theme == "light" ? IM_COL32(214, 222, 234, 255)
-                                                       : IM_COL32(4, 7, 13, 255);
-        background->AddRectFilledMultiColor(workMin, workMax, top, top, bottom, bottom);
-    }
-
-    if (m_loggedIn) {
-        drawDeviceScreen();
-    } else {
-        drawLoginScreen();
-    }
-    if (m_showSettings) {
-        drawSettingsWindow();
-    }
-    drawIncomingRequest();
-    if (m_sessionActive) {
-        drawSessionOverlay();
-    }
-    if (m_fileService) {
-        const auto progress = m_fileService->progress();
-        if (progress.active) {
-            m_showFileTransfer = true;
-        }
-    }
-    drawFileTransferWindow();
-    drawWindowChrome();
-}
-
-void ClientApp::drawWindowChrome() {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    constexpr float kHeight = 34.0f;
-    ImGui::SetNextWindowPos(viewport->WorkPos, ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x, kHeight), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    constexpr ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-        ImGuiWindowFlags_NoBringToFrontOnFocus;
-    if (ImGui::Begin("##WindowChrome", nullptr, flags)) {
-        const float width = ImGui::GetWindowWidth();
-        ImGui::SetCursorPos(ImVec2(0, 0));
-        ImGui::InvisibleButton("##drag",
-                               ImVec2(std::max(80.0f, width - 112.0f), kHeight));
-        if (ImGui::IsItemActive()) {
-            m_window.startDrag();
-        }
-
-        ImDrawList* drawList = ImGui::GetWindowDrawList();
-        const ImVec2 origin = ImGui::GetWindowPos();
-        const ImU32 titleColor = m_sessionActive && m_sessionControlled
-                                     ? IM_COL32(255, 105, 105, 255)
-                                     : IM_COL32(210, 225, 245, 255);
-        drawList->AddText(ImVec2(origin.x + 14, origin.y + 9), titleColor,
-                          m_sessionActive ? "XS Remote  |  会话进行中"
-                                          : "XS Remote");
-        drawList->AddRectFilled(ImVec2(origin.x, origin.y + kHeight - 1),
-                                ImVec2(origin.x + width, origin.y + kHeight),
-                                IM_COL32(70, 110, 160, 180));
-
-        ImGui::SetCursorPos(ImVec2(width - 96, 2));
-        if (ImGui::Button("-", ImVec2(42, 30))) {
-            m_window.minimize();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("X", ImVec2(42, 30))) {
-            m_window.requestClose();
-        }
-    }
-    ImGui::End();
-    ImGui::PopStyleVar(2);
-}
-
-void ClientApp::drawLoginScreen() {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const ImVec2 cardSize(m_registerMode ? 540.0f : 480.0f, m_registerMode ? 660.0f : 570.0f);
-    constexpr float kChromeHeight = 34.0f;
-    ImGui::SetNextWindowPos(
-        ImVec2(viewport->WorkPos.x + (viewport->WorkSize.x - cardSize.x) * 0.5f,
-               viewport->WorkPos.y + kChromeHeight +
-                   (viewport->WorkSize.y - kChromeHeight - cardSize.y) * 0.5f),
-        ImGuiCond_Always);
-    ImGui::SetNextWindowSize(cardSize, ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.96f);
-    constexpr ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoSavedSettings;
-    if (ImGui::Begin("##Login", nullptr, flags)) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.30f, 0.68f, 1.0f, 1.0f));
-        ImGui::TextUnformatted(m_registerMode ? "创建账号" : "XS REMOTE");
-        ImGui::PopStyleColor();
-        ImGui::TextDisabled("为已授权设备提供安全远程协助");
-        ImGui::Separator();
-        ImGui::Dummy(ImVec2(0, 4));
-
-        ImGui::TextUnformatted("服务器");
-        ImGui::SetNextItemWidth(-1);
-        inputString("##serverHost", m_config.serverHost);
-        ImGui::SetNextItemWidth(120);
-        int port = m_config.serverPort;
-        if (ImGui::InputInt("端口", &port, 0, 0)) {
-            if (port > 0 && port <= 65535) {
-                m_config.serverPort = static_cast<std::uint16_t>(port);
-            }
-        }
-        ImGui::SameLine();
-        ImGui::TextColored(
-            m_connected ? ImVec4(0.3f, 0.85f, 0.45f, 1.0f)
-                        : (m_connecting ? ImVec4(1.0f, 0.75f, 0.2f, 1.0f)
-                                        : ImVec4(0.9f, 0.35f, 0.35f, 1.0f)),
-            m_connected ? "在线" : (m_connecting ? "连接中" : "离线"));
-        ImGui::Dummy(ImVec2(0, 2));
-
-        ImGui::TextUnformatted("用户名");
-        ImGui::SetNextItemWidth(-1);
-        inputString("##username", m_username);
-        ImGui::TextUnformatted("密码");
-        ImGui::SetNextItemWidth(-1);
-        inputString("##password", m_password,
-                    m_showPassword ? 0 : ImGuiInputTextFlags_Password);
-        if (m_registerMode) {
-            ImGui::TextUnformatted("确认密码");
-            ImGui::SetNextItemWidth(-1);
-            inputString("##confirmPassword", m_confirmPassword,
-                        m_showPassword ? 0 : ImGuiInputTextFlags_Password);
-            ImGui::TextUnformatted("邮箱");
-            ImGui::SetNextItemWidth(-1);
-            inputString("##email", m_email);
-        }
-        ImGui::Checkbox("记住密码（DPAPI 加密）", &m_rememberPassword);
-        ImGui::SameLine();
-        ImGui::Checkbox("显示密码", &m_showPassword);
-
-        ImGui::Dummy(ImVec2(0, 8));
-        if (m_registerMode) {
-            if (ImGui::Button("注册", ImVec2(-1, 40))) {
-                submitRegister();
-            }
-            if (ImGui::Button("返回登录", ImVec2(-1, 32))) {
-                m_registerMode = false;
-            }
-        } else {
-            if (ImGui::Button("登录", ImVec2(-1, 42))) {
-                submitLogin();
-            }
-            if (ImGui::Button("创建账号", ImVec2(-1, 32))) {
-                m_registerMode = true;
-                m_status.clear();
-            }
-        }
-        ImGui::Dummy(ImVec2(0, 4));
-        if (!m_status.empty()) {
-            ImGui::TextWrapped("%s", m_status.c_str());
-        }
-        ImGui::TextDisabled("版本 %s  |  UDP %u  |  %s", RA_VERSION,
-                            static_cast<unsigned>(m_self.udpPort),
-                            m_self.lanIp.c_str());
-    }
-    ImGui::End();
-}
-
-void ClientApp::drawTopBar() {
-    ImGui::TextColored(ImVec4(0.30f, 0.68f, 1.0f, 1.0f), "XS Remote");
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    ImGui::Text("%s (%s)", m_user.nickname.empty() ? m_user.username.c_str()
-                                                   : m_user.nickname.c_str(),
-                 m_user.username.c_str());
-    ImGui::SameLine(ImGui::GetWindowWidth() - 360.0f);
-    ImGui::TextColored(m_connected ? ImVec4(0.3f, 0.85f, 0.45f, 1.0f)
-                                   : ImVec4(0.9f, 0.35f, 0.35f, 1.0f),
-                       m_connected ? "服务器在线" : "服务器离线");
-    ImGui::SameLine();
-    if (ImGui::Button("设置")) {
-        m_showSettings = true;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("退出登录")) {
-        logout();
-    }
-}
-
-void ClientApp::drawDeviceScreen() {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    constexpr float kChromeHeight = 34.0f;
-    ImGui::SetNextWindowPos(
-        ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + kChromeHeight));
-    ImGui::SetNextWindowSize(
-        ImVec2(viewport->WorkSize.x, viewport->WorkSize.y - kChromeHeight));
-    constexpr ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
-        ImGuiWindowFlags_NoBringToFrontOnFocus;
-    if (ImGui::Begin("##Devices", nullptr, flags)) {
-        drawTopBar();
-        ImGui::Separator();
-        ImGui::Dummy(ImVec2(0, 4));
-        ImGui::TextDisabled("我的设备");
-        ImGui::SameLine(ImGui::GetWindowWidth() - 130.0f);
-        if (ImGui::Button("刷新", ImVec2(110, 30))) {
-            m_network->send(common::SignalType::DeviceList, nlohmann::json::object());
-        }
-
-        constexpr ImGuiTableFlags tableFlags =
-            ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg |
-            ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
-        const float tableWidth = ImGui::GetContentRegionAvail().x;
-        if (ImGui::BeginTable("##deviceTable", 5, tableFlags,
-                              ImVec2(tableWidth, ImGui::GetContentRegionAvail().y - 90.0f))) {
-            ImGui::TableSetupColumn("设备", ImGuiTableColumnFlags_WidthStretch, 2.2f);
-            ImGui::TableSetupColumn("状态", ImGuiTableColumnFlags_WidthFixed, 80.0f);
-            ImGui::TableSetupColumn("系统", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-            ImGui::TableSetupColumn("地址", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-            ImGui::TableSetupColumn("操作", ImGuiTableColumnFlags_WidthFixed, 220.0f);
-            ImGui::TableHeadersRow();
-
-            for (const auto& device : m_devices) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextUnformatted(device.name.c_str());
-                if (device.deviceId == m_self.deviceId) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("（本机）");
-                }
-                ImGui::TableSetColumnIndex(1);
-                ImGui::TextColored(device.online ? ImVec4(0.3f, 0.85f, 0.45f, 1.0f)
-                                                 : ImVec4(0.5f, 0.55f, 0.62f, 1.0f),
-                                   device.online ? "在线" : "离线");
-                ImGui::TableSetColumnIndex(2);
-                ImGui::TextUnformatted(device.os.c_str());
-                ImGui::TableSetColumnIndex(3);
-                ImGui::Text("%s:%u", device.lanIp.c_str(),
-                            static_cast<unsigned>(device.udpPort));
-                ImGui::TableSetColumnIndex(4);
-                ImGui::BeginDisabled(!device.online || m_sessionActive ||
-                                     device.deviceId == m_self.deviceId);
-                if (ImGui::Button(("远程##" + device.deviceId).c_str(),
-                                  ImVec2(100, 28))) {
-                    m_network->send(
-                        common::SignalType::ConnectReq,
-                        nlohmann::json{{"targetDeviceId", device.deviceId},
-                                       {"forceRelay", m_config.forceRelay}});
-                    m_status = "正在请求远程控制 " + device.name + "...";
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(("文件##" + device.deviceId).c_str(),
-                                  ImVec2(100, 28))) {
-                    m_status = "文件传输仅在会话中可用";
-                }
-                ImGui::EndDisabled();
-            }
-            ImGui::EndTable();
-        }
-
-        ImGui::Dummy(ImVec2(0, 8));
-        ImGui::Separator();
-        ImGui::TextWrapped("%s", m_status.c_str());
-        ImGui::TextDisabled("延迟 %.1f ms  |  设备 %s  |  UDP %u  |  服务器 %s:%u",
-                            static_cast<double>(m_lastPingMs), m_self.name.c_str(),
-                            static_cast<unsigned>(m_self.udpPort),
-                            m_config.serverHost.c_str(),
-                            static_cast<unsigned>(m_config.serverPort));
-    }
-    ImGui::End();
-}
-
-void ClientApp::drawSettingsWindow() {
-    ImGui::SetNextWindowSize(ImVec2(560, 620), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("设置", &m_showSettings)) {
-        ImGui::End();
-        return;
-    }
-
-    if (ImGui::CollapsingHeader("设备", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::TextUnformatted("设备名称");
-        inputString("##deviceName", m_config.deviceName);
-        const std::string id = "Device ID: " + m_config.deviceId;
-        ImGui::TextDisabled("%s", id.c_str());
-    }
-    if (ImGui::CollapsingHeader("网络", ImGuiTreeNodeFlags_DefaultOpen)) {
-        inputString("服务器地址", m_config.serverHost);
-        int port = m_config.serverPort;
-        if (ImGui::InputInt("服务器端口", &port, 0, 0) && port > 0 && port <= 65535) {
-            m_config.serverPort = static_cast<std::uint16_t>(port);
-        }
-        ImGui::Checkbox("启用 TLS 加密", &m_config.tlsEnabled);
-        inputString("CA 证书文件（PEM）", m_config.tlsCaFile);
-        inputString("证书主机名", m_config.tlsServerName);
-        ImGui::Checkbox("跳过证书校验（仅调试）", &m_config.tlsInsecure);
-        ImGui::TextDisabled("TLS 设置保存后需重启客户端生效");
-        ImGui::Checkbox("强制中继（跳过 P2P 直连）", &m_config.forceRelay);
-        int udpStart = m_config.udpPortStart;
-        int udpEnd = m_config.udpPortEnd;
-        if (ImGui::InputInt("UDP 起始端口", &udpStart, 0, 0) && udpStart > 0 &&
-            udpStart < 65535) {
-            m_config.udpPortStart = static_cast<std::uint16_t>(udpStart);
-        }
-        if (ImGui::InputInt("UDP 结束端口", &udpEnd, 0, 0) && udpEnd > 0 &&
-            udpEnd < 65535) {
-            m_config.udpPortEnd = static_cast<std::uint16_t>(udpEnd);
-        }
-        ImGui::SliderInt("最大码率（Mbps）", &m_config.maxBitrateMbps, 2, 200);
-        ImGui::SliderInt("抖动缓冲（帧）", &m_config.jitterFrames, 0, 3);
-    }
-    if (ImGui::CollapsingHeader("画质", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::SliderInt("默认 JPEG 质量", &m_config.jpegQuality, 1, 100);
-        const char* fpsValues[] = {"5", "15", "30", "60", "120"};
-        int fpsIndex = 2;
-        for (int index = 0; index < 5; ++index) {
-            if (std::atoi(fpsValues[index]) == m_config.fps) {
-                fpsIndex = index;
-                break;
-            }
-        }
-        if (ImGui::Combo("默认帧率", &fpsIndex, fpsValues, 5)) {
-            m_config.fps = std::atoi(fpsValues[fpsIndex]);
-        }
-        float scale = static_cast<float>(m_config.captureScalePercent);
-        if (ImGui::SliderFloat("采集缩放（%）", &scale, 50.0f, 100.0f, "%.0f")) {
-            m_config.captureScalePercent = static_cast<int>(scale);
-        }
-    }
-    if (ImGui::CollapsingHeader("外观", ImGuiTreeNodeFlags_DefaultOpen)) {
-        int themeIndex = m_config.theme == "light" ? 1 : 0;
-        const char* themes[] = {"黑色", "白色"};
-        if (ImGui::Combo("主题", &themeIndex, themes, 2)) {
-            m_config.theme = themeIndex == 1 ? "light" : "dark";
-            applyTheme(themeIndex == 0, m_config.accentColor);
-        }
-        inputString("背景图片", m_config.backgroundPath);
-        ImGui::SameLine();
-        if (ImGui::Button("浏览##bg", ImVec2(80, 28))) {
-            const auto files = chooseFiles();
-            if (!files.empty()) {
-                m_config.backgroundPath = files.front().string();
-                if (m_background) {
-                    (void)m_background->update(files.front(), m_config.blurRadius);
-                }
-            }
-        }
-        ImGui::SliderFloat("模糊半径", &m_config.blurRadius, 0.0f, 32.0f);
-        ImGui::SliderFloat("背景遮罩", &m_config.overlayOpacity, 0.0f, 1.0f);
-        float accent[3] = {
-            ((m_config.accentColor >> 16) & 0xFF) / 255.0f,
-            ((m_config.accentColor >> 8) & 0xFF) / 255.0f,
-            (m_config.accentColor & 0xFF) / 255.0f};
-        if (ImGui::ColorEdit3("强调色", accent)) {
-            m_config.accentColor = (static_cast<std::uint32_t>(accent[0] * 255.0f) << 16) |
-                                   (static_cast<std::uint32_t>(accent[1] * 255.0f) << 8) |
-                                   static_cast<std::uint32_t>(accent[2] * 255.0f);
-            applyTheme(m_config.theme != "light", m_config.accentColor);
-        }
-    }
-    if (ImGui::CollapsingHeader("安全", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::Checkbox("需要本机确认", &m_config.requireConsent);
-        ImGui::Checkbox("剪贴板同步", &m_config.clipboardSync);
-        inputString("IP 白名单（逗号分隔）", m_config.allowedIps);
-    }
-    if (ImGui::CollapsingHeader("通用")) {
-        ImGui::Checkbox("开机自启", &m_config.autoStart);
-        ImGui::Checkbox("最小化到托盘", &m_config.minimizeToTray);
-        ImGui::Checkbox("关闭到托盘", &m_config.closeToTray);
-    }
-
-    ImGui::Dummy(ImVec2(0, 10));
-    if (ImGui::Button("保存", ImVec2(120, 36))) {
-        updateSelfDeviceJson();
-        const auto saved = common::saveClientConfig(m_configPath, m_config);
-        if (saved) {
-            m_status = "设置已保存";
-            updateAutoStart();
-            if (m_loggedIn) {
-                m_network->send(common::SignalType::DeviceUpdate,
-                                nlohmann::json{{"name", m_config.deviceName}});
-            }
-            applyTheme(m_config.theme != "light", m_config.accentColor);
-            if (m_background) {
-                const auto backgroundLoaded = m_background->update(
-                    std::filesystem::path(m_config.backgroundPath), m_config.blurRadius);
-                if (!backgroundLoaded) {
-                    m_status = "Background: " + backgroundLoaded.error();
-                }
-            }
-        } else {
-            m_status = "保存失败：" + saved.error();
-        }
-        m_showSettings = false;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("取消", ImVec2(120, 36))) {
-        m_showSettings = false;
-    }
-    ImGui::End();
-}
-
-void ClientApp::drawIncomingRequest() {
-    if (m_pendingRequest.active) {
-        if (std::chrono::steady_clock::now() >= m_pendingRequest.deadline) {
-            rejectIncoming();
-            return;
-        }
-        if (!ImGui::IsPopupOpen("远程控制请求")) {
-            ImGui::OpenPopup("远程控制请求");
-        }
-    }
-    if (ImGui::BeginPopupModal("远程控制请求", nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("%s 请求远程控制此设备。",
-                    m_pendingRequest.peerName.c_str());
-        const auto remaining = std::chrono::duration_cast<std::chrono::seconds>(
-            m_pendingRequest.deadline - std::chrono::steady_clock::now());
-        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f),
-                           "%lld 秒后自动拒绝",
-                           static_cast<long long>(std::max<std::int64_t>(
-                               0, remaining.count())));
-        ImGui::Dummy(ImVec2(0, 8));
-        if (ImGui::Button("接受", ImVec2(140, 38))) {
-            acceptIncoming();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("拒绝", ImVec2(140, 38))) {
-            rejectIncoming();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-}
-
-void ClientApp::drawSessionOverlay() {
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    constexpr float kChromeHeight = 34.0f;
-    ImGui::SetNextWindowPos(
-        ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + kChromeHeight));
-    ImGui::SetNextWindowSize(
-        ImVec2(viewport->WorkSize.x, viewport->WorkSize.y - kChromeHeight));
-    ImGui::SetNextWindowBgAlpha(0.98f);
-    constexpr ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoSavedSettings;
-    if (ImGui::Begin("##Session", nullptr, flags)) {
-        ImGui::TextColored(ImVec4(0.3f, 0.85f, 0.45f, 1.0f),
-                           m_sessionControlled ? "正在被远程控制"
-                                               : "远程会话");
-        ImGui::SameLine();
-        ImGui::Text("|  %s", m_sessionPeer.name.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("|  %s", m_sessionStatus.c_str());
-        ImGui::SameLine(ImGui::GetWindowWidth() - 150.0f);
-        if (ImGui::Button("断开连接", ImVec2(128, 32))) {
-            endSession("user_request");
-            ImGui::End();
-            return;
-        }
-
-        if (!m_sessionControlled) {
-            const ImGuiViewport* viewportNow = ImGui::GetMainViewport();
-            (void)viewportNow;
-            const SessionStats stats = m_session ? m_session->stats() : SessionStats{};
-            if (stats.monitorCount > 1) {
-                int monitor = std::clamp(m_selectedMonitor, 0, stats.monitorCount - 1);
-                ImGui::SetNextItemWidth(130);
-                if (ImGui::Combo("显示器", &monitor, [](void* /*data*/, int index) {
-                        static char buffer[32];
-                        std::snprintf(buffer, sizeof(buffer), "显示器 %d", index + 1);
-                        return static_cast<const char*>(buffer);
-                    }, nullptr, stats.monitorCount)) {
-                    m_selectedMonitor = monitor;
-                    if (m_session) {
-                        m_session->selectMonitor(monitor);
-                    }
-                }
-                ImGui::SameLine();
-            }
-            const char* fpsItems[] = {"5 FPS", "15 FPS", "30 FPS", "60 FPS", "120 FPS"};
-            const int fpsValues[] = {5, 15, 30, 60, 120};
-            int fpsIndex = 2;
-            for (int index = 0; index < 5; ++index) {
-                if (fpsValues[index] == m_sessionFps) {
-                    fpsIndex = index;
-                    break;
-                }
-            }
-            ImGui::SetNextItemWidth(110);
-            if (ImGui::Combo("帧率", &fpsIndex, fpsItems, 5)) {
-                m_sessionFps = fpsValues[fpsIndex];
-                if (m_session) {
-                    m_session->setFps(m_sessionFps);
-                }
-            }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(160);
-            if (ImGui::SliderInt("画质", &m_sessionQuality, 1, 100)) {
-                if (m_session) {
-                    m_session->setQuality(m_sessionQuality);
-                }
-            }
-            ImGui::SameLine();
-            if (ImGui::Button(m_fitToWindow ? "原始大小" : "适应窗口", ImVec2(60, 28))) {
-                m_fitToWindow = !m_fitToWindow;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("发送文件", ImVec2(100, 28))) {
-                const auto paths = chooseFiles();
-                std::string error;
-                if (!paths.empty() && m_fileService &&
-                    m_fileService->sendPaths(paths, error)) {
-                    m_showFileTransfer = true;
-                } else if (!error.empty()) {
-                    m_status = "文件传输：" + error;
-                }
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("发送文件夹", ImVec2(105, 28))) {
-                const auto folder = chooseFolder();
-                std::string error;
-                if (!folder.empty() && m_fileService &&
-                    m_fileService->sendPaths({folder}, error)) {
-                    m_showFileTransfer = true;
-                } else if (!error.empty()) {
-                    m_status = "文件传输：" + error;
-                }
-            }
-            ImGui::SameLine();
-            ImGui::TextDisabled("会话 %s", m_activeSessionId.c_str());
-        }
-        ImGui::Separator();
-
-        if (m_sessionControlled) {
-            ImGui::Dummy(ImVec2(0, 80));
-            ImGui::SetCursorPosX(std::max(20.0f, (ImGui::GetWindowWidth() - 620.0f) * 0.5f));
-            ImGui::BeginGroup();
-            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f),
-                               "此设备正在被 %s 控制",
-                               m_sessionPeer.name.c_str());
-            ImGui::TextWrapped(
-                "所有远程输入均在本机注入。请点击“断开连接”，或"
-                "按 Ctrl+Alt+Shift+Q 立即结束会话。");
-            if (m_udp) {
-                ImGui::TextDisabled("采集 UDP 端口：%u", static_cast<unsigned>(m_udp->localPort()));
-            }
-            if (ImGui::Button("发送文件给主控端", ImVec2(220, 32))) {
-                const auto paths = chooseFiles();
-                std::string error;
-                if (!paths.empty() && m_fileService &&
-                    m_fileService->sendPaths(paths, error)) {
-                    m_showFileTransfer = true;
-                } else if (!error.empty()) {
-                    m_status = "文件传输：" + error;
-                }
-            }
-            ImGui::EndGroup();
-        } else {
-            const ImVec2 available = ImGui::GetContentRegionAvail();
-            const float statsHeight = 42.0f;
-            ImGui::BeginChild("##RemoteViewport", ImVec2(0, available.y - statsHeight),
-                              true, ImGuiWindowFlags_NoScrollbar);
-            const ImVec2 childSize = ImGui::GetContentRegionAvail();
-            const SessionStats stats = m_session ? m_session->stats() : SessionStats{};
-            if (m_videoTexture && m_videoTexture->valid() &&
-                m_videoTexture->width() > 0) {
-                const float textureWidth = static_cast<float>(m_videoTexture->width());
-                const float textureHeight = static_cast<float>(m_videoTexture->height());
-                float scale = std::min(childSize.x / textureWidth,
-                                       childSize.y / textureHeight);
-                if (!m_fitToWindow) {
-                    scale = 1.0f;
-                }
-                const ImVec2 imageSize(textureWidth * scale, textureHeight * scale);
-                const ImVec2 cursor(
-                    std::max(0.0f, (childSize.x - imageSize.x) * 0.5f),
-                    std::max(0.0f, (childSize.y - imageSize.y) * 0.5f));
-                ImGui::SetCursorPos(cursor);
-                ImGui::Image(m_videoTexture->textureId(), imageSize);
-                const bool hovered = ImGui::IsItemHovered();
-                const ImVec2 imageMin = ImGui::GetItemRectMin();
-                const ImVec2 imageMax = ImGui::GetItemRectMax();
-                const ImGuiIO& io = ImGui::GetIO();
-                if (hovered) {
-                    const float normalizedX = std::clamp(
-                        (io.MousePos.x - imageMin.x) / std::max(1.0f, imageMax.x - imageMin.x),
-                        0.0f, 1.0f);
-                    const float normalizedY = std::clamp(
-                        (io.MousePos.y - imageMin.y) / std::max(1.0f, imageMax.y - imageMin.y),
-                        0.0f, 1.0f);
-                    const float pixelX = normalizedX * 65535.0f;
-                    const float pixelY = normalizedY * 65535.0f;
-                    if (m_session && (std::abs(pixelX - m_lastRemoteMouseX) >= 1.0f ||
-                                      std::abs(pixelY - m_lastRemoteMouseY) >= 1.0f)) {
-                        InputEvent event;
-                        event.type = InputEventType::MouseMove;
-                        event.monitor = static_cast<std::uint16_t>(m_selectedMonitor);
-                        event.x = static_cast<std::int32_t>(pixelX);
-                        event.y = static_cast<std::int32_t>(pixelY);
-                        m_session->sendInput(event);
-                        m_lastRemoteMouseX = pixelX;
-                        m_lastRemoteMouseY = pixelY;
-                    }
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                        InputEvent event;
-                        event.type = InputEventType::MouseButton;
-                        event.flags = 1;
-                        event.data = kMouseButtonLeft;
-                        m_session->sendInput(event);
-                    }
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-                        InputEvent event;
-                        event.type = InputEventType::MouseButton;
-                        event.flags = 1;
-                        event.data = kMouseButtonRight;
-                        m_session->sendInput(event);
-                    }
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
-                        InputEvent event;
-                        event.type = InputEventType::MouseButton;
-                        event.flags = 1;
-                        event.data = kMouseButtonMiddle;
-                        m_session->sendInput(event);
-                    }
-                    if (io.MouseWheel != 0.0f) {
-                        InputEvent event;
-                        event.type = InputEventType::MouseWheel;
-                        event.data = static_cast<std::int32_t>(io.MouseWheel * 120.0f);
-                        m_session->sendInput(event);
-                    }
-                }
-                if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-                    InputEvent event;
-                    event.type = InputEventType::MouseButton;
-                    event.flags = 0;
-                    event.data = kMouseButtonLeft;
-                    m_session->sendInput(event);
-                }
-                if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
-                    InputEvent event;
-                    event.type = InputEventType::MouseButton;
-                    event.flags = 0;
-                    event.data = kMouseButtonRight;
-                    m_session->sendInput(event);
-                }
-                if (ImGui::IsMouseReleased(ImGuiMouseButton_Middle)) {
-                    InputEvent event;
-                    event.type = InputEventType::MouseButton;
-                    event.flags = 0;
-                    event.data = kMouseButtonMiddle;
-                    m_session->sendInput(event);
-                }
-
-                if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
-                    for (int key = 1; key < 256; ++key) {
-                        if (key >= VK_LBUTTON && key <= VK_XBUTTON2) {
-                            continue;
-                        }
-                        const bool down = (::GetAsyncKeyState(key) & 0x8000) != 0;
-                        if (down != m_lastKeyState[static_cast<std::size_t>(key)]) {
-                            m_lastKeyState[static_cast<std::size_t>(key)] = down;
-                            InputEvent event;
-                            event.type = InputEventType::Key;
-                            event.flags = down ? 1 : 0;
-                            event.data = key;
-                            m_session->sendInput(event);
-                        }
-                    }
-                }
-            } else {
-                ImGui::SetCursorPos(ImVec2(childSize.x * 0.5f - 180.0f,
-                                           childSize.y * 0.5f - 20.0f));
-                ImGui::TextDisabled("等待远程画面...");
-            }
-            ImGui::EndChild();
-
-            const SessionStats latest = m_session ? m_session->stats() : SessionStats{};
-            ImGui::Text(
-                "帧率 %.0f  |  码率 %.2f Mbps  |  延迟 %.1f ms  |  丢包 %.1f%%  |  %dx%d",
-                static_cast<double>(latest.fps),
-                static_cast<double>(latest.megabitsPerSecond),
-                static_cast<double>(latest.latencyMs),
-                static_cast<double>(latest.lossPercent),
-                latest.width, latest.height);
-        }
-    }
-    ImGui::End();
-}
-
 std::vector<std::filesystem::path> ClientApp::chooseFiles() {
     std::vector<wchar_t> buffer(64 * 1024, L'\0');
     OPENFILENAMEW dialog{};
@@ -1775,40 +993,6 @@ std::filesystem::path ClientApp::chooseFolder() {
     const bool ok = ::SHGetPathFromIDListW(idList, path) != FALSE;
     ::CoTaskMemFree(idList);
     return ok ? std::filesystem::path(path) : std::filesystem::path{};
-}
-
-void ClientApp::drawFileTransferWindow() {
-    if (!m_showFileTransfer || !m_fileService) {
-        return;
-    }
-    const auto progress = m_fileService->progress();
-    ImGui::SetNextWindowSize(ImVec2(500, 220), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("文件传输", &m_showFileTransfer)) {
-        ImGui::TextColored(
-            progress.failed ? ImVec4(0.95f, 0.35f, 0.35f, 1.0f)
-                            : ImVec4(0.3f, 0.85f, 0.45f, 1.0f),
-            "%s", progress.message.empty() ? "空闲" : progress.message.c_str());
-        if (!progress.currentFile.empty()) {
-            ImGui::TextWrapped("%s", progress.currentFile.c_str());
-        }
-        const float fraction =
-            progress.totalBytes == 0
-                ? 0.0f
-                : static_cast<float>(
-                      static_cast<double>(progress.transferredBytes) /
-                      static_cast<double>(progress.totalBytes));
-        ImGui::ProgressBar(std::clamp(fraction, 0.0f, 1.0f), ImVec2(-1, 22));
-        ImGui::Text("%.1f / %.1f MB  |  %.2f MB/s",
-                    static_cast<double>(progress.transferredBytes) / (1024.0 * 1024.0),
-                    static_cast<double>(progress.totalBytes) / (1024.0 * 1024.0),
-                    progress.bytesPerSecond / (1024.0 * 1024.0));
-        if (!progress.active) {
-            if (ImGui::Button("关闭", ImVec2(100, 30))) {
-                m_showFileTransfer = false;
-            }
-        }
-    }
-    ImGui::End();
 }
 
 void ClientApp::updateAutoStart() {

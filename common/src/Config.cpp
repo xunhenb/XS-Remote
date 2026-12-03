@@ -75,6 +75,8 @@ Result<ClientConfig> loadClientConfig(const std::filesystem::path& path) {
         config.captureScalePercent =
             json.value("captureScalePercent", config.captureScalePercent);
         config.theme = json.value("theme", config.theme);
+        config.useBackground = json.value("useBackground", config.useBackground);
+        config.uiRevision = json.value("uiRevision", config.uiRevision);
         config.backgroundPath = json.value("backgroundPath", config.backgroundPath);
         config.blurRadius = json.value("blurRadius", config.blurRadius);
         config.overlayOpacity = json.value("overlayOpacity", config.overlayOpacity);
@@ -130,6 +132,8 @@ Result<void> saveClientConfig(
         json["fps"] = config.fps;
         json["captureScalePercent"] = config.captureScalePercent;
         json["theme"] = config.theme;
+        json["useBackground"] = config.useBackground;
+        json["uiRevision"] = config.uiRevision;
         json["backgroundPath"] = config.backgroundPath;
         json["blurRadius"] = config.blurRadius;
         json["overlayOpacity"] = config.overlayOpacity;

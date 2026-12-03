@@ -73,7 +73,9 @@ std::array<std::uint8_t, kVideoHeaderSize> encodeVideoHeader(
     writeU16(bytes.data() + 8, header.packetIndex);
     writeU16(bytes.data() + 10, header.packetCount);
     bytes[12] = header.quality;
-    // 13..15 reserved
+    bytes[13] = header.reserved[0];
+    bytes[14] = header.reserved[1];
+    bytes[15] = header.reserved[2];
     writeU64(bytes.data() + 16, header.sendTimestampUs);
     return bytes;
 }
@@ -95,6 +97,9 @@ Result<VideoHeader> decodeVideoHeader(std::span<const std::uint8_t> bytes) {
     header.packetIndex = readU16(bytes.data() + 8);
     header.packetCount = readU16(bytes.data() + 10);
     header.quality = bytes[12];
+    header.reserved[0] = bytes[13];
+    header.reserved[1] = bytes[14];
+    header.reserved[2] = bytes[15];
     header.sendTimestampUs = readU64(bytes.data() + 16);
     if (header.packetCount == 0 || header.packetIndex >= header.packetCount) {
         return Result<VideoHeader>::failure("invalid video packet index/count");

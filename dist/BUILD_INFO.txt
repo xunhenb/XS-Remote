@@ -1,15 +1,20 @@
 XS Remote local validation build
 ===============================
 Compiler: Zig 0.17.1 (clang + libc++, x86_64-windows-gnu)
-Build date: 2026-12-01
+Build date: 2026-12-03 (client + server rebuilt, version 1.1.0)
 Host: Windows 10.0.26100 x64
 
-Client: XS Remote.exe (2,814,976 B)
-Server: XS Remote Server.exe (1,997,824 B)
+Client: XS Remote.exe (2,933,760 B)  ← 1.1.0：H.264 链路 + 新界面
+Server: XS Remote Server.exe (2,150,400 B)  ← 1.1.0：无 cmd 窗口 + 网页控制台 :8550（令牌认证，双击自动开浏览器）
 TLS runtime: OpenSSL 3 libssl-3-x64.dll / libcrypto-3-x64.dll
 Dev certificate: certs/server.crt + server.key (development only)
 
 Tested:
+- new UI: login/device/settings/session screens, light+dark, window maximize/restore/minimize
+- server web console: token login, /api/status, /api/command, /api/logs, POST /api/shutdown, /healthz
+- double-click the exe opens the console in the default browser (second launch just reopens the page)
+- admin console hardened: rate limit (12 fails/60s), CSP/X-Frame-Options, auto token in data/admin_token.txt
+- GUI subsystem (no console window); service-mode startup never shows blocking dialogs
 - account/device/signaling protocol PASS
 - TLS 1.3 verified handshake + Ping/Pong PASS
 - client TLS login + Chinese UI PASS

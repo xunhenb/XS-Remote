@@ -8,6 +8,9 @@
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/spdlog.h>
 
+#include "ra/common/Platform.h"
+#include "ra/common/Text.h"
+
 namespace ra::client {
 namespace {
 
@@ -20,8 +23,36 @@ std::string outputName(const DXGI_OUTPUT_DESC& description) {
     std::string name(static_cast<std::size_t>(length), '\0');
     ::WideCharToMultiByte(CP_UTF8, 0, description.DeviceName, -1, name.data(),
                           length, nullptr, nullptr);
-    name.pop_back();
+    if (!name.empty() && name.back() == '\0') {
+        name.pop_back();
+    }
     return name;
+}
+
+struct MonitorEnumContext {
+    std::vector<MonitorInfo>* monitors = nullptr;
+};
+
+BOOL CALLBACK monitorEnumProc(HMONITOR monitor, HDC /*dc*/, LPRECT /*rect*/,
+                              LPARAM data) {
+    auto* context = reinterpret_cast<MonitorEnumContext*>(data);
+    if (context == nullptr || context->monitors == nullptr) {
+        return TRUE;
+    }
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    if (::GetMonitorInfoW(monitor, &info) == FALSE) {
+        return TRUE;
+    }
+    MonitorInfo entry;
+    entry.name = common::toUtf8(info.szDevice);
+    entry.left = info.rcMonitor.left;
+    entry.top = info.rcMonitor.top;
+    entry.width = info.rcMonitor.right - info.rcMonitor.left;
+    entry.height = info.rcMonitor.bottom - info.rcMonitor.top;
+    entry.primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    context->monitors->push_back(std::move(entry));
+    return TRUE;
 }
 
 }  // namespace
@@ -30,14 +61,41 @@ DesktopDuplicator::~DesktopDuplicator() {
     reset();
 }
 
+common::Result<std::vector<MonitorInfo>> DesktopDuplicator::enumerateMonitorsGdi() {
+    std::vector<MonitorInfo> monitors;
+    MonitorEnumContext context{&monitors};
+    if (::EnumDisplayMonitors(nullptr, nullptr, &monitorEnumProc,
+                              reinterpret_cast<LPARAM>(&context)) == FALSE) {
+        return common::Result<std::vector<MonitorInfo>>::failure(
+            "EnumDisplayMonitors failed");
+    }
+    if (monitors.empty()) {
+        return common::Result<std::vector<MonitorInfo>>::failure(
+            "no attached monitor found");
+    }
+    std::sort(monitors.begin(), monitors.end(),
+              [](const MonitorInfo& left, const MonitorInfo& right) {
+                  if (left.left != right.left) {
+                      return left.left < right.left;
+                  }
+                  return left.top < right.top;
+              });
+    for (std::size_t index = 0; index < monitors.size(); ++index) {
+        monitors[index].index = static_cast<int>(index);
+    }
+    return monitors;
+}
+
 common::Result<std::vector<MonitorInfo>> DesktopDuplicator::enumerateMonitors() {
+    if (!common::isWindows8OrGreater()) {
+        return enumerateMonitorsGdi();
+    }
+
     common::ComPtr<IDXGIFactory1> factory;
     HRESULT result = ::CreateDXGIFactory1(
         __uuidof(IDXGIFactory1), reinterpret_cast<void**>(factory.GetAddressOf()));
     if (FAILED(result)) {
-        return common::Result<std::vector<MonitorInfo>>::failure(fmt::format(
-            "CreateDXGIFactory1 failed: 0x{:08X}",
-            static_cast<std::uint32_t>(result)));
+        return enumerateMonitorsGdi();
     }
 
     std::vector<MonitorInfo> monitors;
@@ -76,14 +134,28 @@ common::Result<std::vector<MonitorInfo>> DesktopDuplicator::enumerateMonitors() 
         }
     }
     if (monitors.empty()) {
-        return common::Result<std::vector<MonitorInfo>>::failure(
-            "no attached monitor found");
+        return enumerateMonitorsGdi();
     }
     return monitors;
 }
 
 common::Result<void> DesktopDuplicator::initialize(int monitorIndex) {
     reset();
+    char forceGdi[8]{};
+    const bool useGdi = ::GetEnvironmentVariableA("RA_FORCE_GDI", forceGdi,
+                                                  sizeof(forceGdi)) > 0;
+    if (!useGdi && common::isWindows8OrGreater()) {
+        const auto dxgi = initializeDxgi(monitorIndex);
+        if (dxgi) {
+            return dxgi;
+        }
+        spdlog::warn("DXGI desktop duplication unavailable ({}), using GDI capture",
+                     dxgi.error());
+    }
+    return initializeGdi(monitorIndex);
+}
+
+common::Result<void> DesktopDuplicator::initializeDxgi(int monitorIndex) {
     auto monitors = enumerateMonitors();
     if (!monitors) {
         return common::Result<void>::failure(monitors.error());
@@ -165,12 +237,61 @@ common::Result<void> DesktopDuplicator::initialize(int monitorIndex) {
             static_cast<std::uint32_t>(result)));
     }
 
+    m_mode = Mode::Dxgi;
     m_monitorIndex = monitorIndex;
     m_width = monitors.value()[monitorIndex].width;
     m_height = monitors.value()[monitorIndex].height;
     spdlog::info("desktop duplication initialized: monitor {} '{}' {}x{}",
                  monitorIndex, monitors.value()[monitorIndex].name,
                  m_width, m_height);
+    return common::Result<void>{};
+}
+
+common::Result<void> DesktopDuplicator::initializeGdi(int monitorIndex) {
+    auto monitors = enumerateMonitorsGdi();
+    if (!monitors) {
+        return common::Result<void>::failure(monitors.error());
+    }
+    if (monitorIndex < 0 ||
+        monitorIndex >= static_cast<int>(monitors.value().size())) {
+        return common::Result<void>::failure("monitor index out of range");
+    }
+    const auto& monitor = monitors.value()[static_cast<std::size_t>(monitorIndex)];
+
+    m_screenDc = ::GetDC(nullptr);
+    if (m_screenDc == nullptr) {
+        return common::Result<void>::failure("GetDC(nullptr) failed");
+    }
+    m_memoryDc = ::CreateCompatibleDC(m_screenDc);
+    if (m_memoryDc == nullptr) {
+        resetGdi();
+        return common::Result<void>::failure("CreateCompatibleDC failed");
+    }
+
+    BITMAPINFO bitmapInfo{};
+    bitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmapInfo.bmiHeader.biWidth = monitor.width;
+    bitmapInfo.bmiHeader.biHeight = -monitor.height;  // top-down
+    bitmapInfo.bmiHeader.biPlanes = 1;
+    bitmapInfo.bmiHeader.biBitCount = 32;
+    bitmapInfo.bmiHeader.biCompression = BI_RGB;
+    m_bitmap = ::CreateDIBSection(m_screenDc, &bitmapInfo, DIB_RGB_COLORS,
+                                  &m_bits, nullptr, 0);
+    if (m_bitmap == nullptr || m_bits == nullptr) {
+        resetGdi();
+        return common::Result<void>::failure("CreateDIBSection failed");
+    }
+    m_oldBitmap = static_cast<HBITMAP>(::SelectObject(m_memoryDc, m_bitmap));
+    m_captureRect = RECT{monitor.left, monitor.top,
+                         monitor.left + monitor.width,
+                         monitor.top + monitor.height};
+    m_mode = Mode::Gdi;
+    m_monitorIndex = monitorIndex;
+    m_width = monitor.width;
+    m_height = monitor.height;
+    spdlog::info("GDI desktop capture initialized: monitor {} '{}' {}x{} at ({},{})",
+                 monitorIndex, monitor.name, m_width, m_height, monitor.left,
+                 monitor.top);
     return common::Result<void>{};
 }
 
@@ -202,7 +323,10 @@ common::Result<void> DesktopDuplicator::createStaging(UINT width, UINT height) {
 
 common::Result<void> DesktopDuplicator::capture(
     CapturedFrame& frame, int timeoutMilliseconds) {
-    if (!m_duplication) {
+    if (m_mode == Mode::Gdi) {
+        return captureGdi(frame);
+    }
+    if (m_mode != Mode::Dxgi || !m_duplication) {
         return common::Result<void>::failure("desktop duplication not initialized");
     }
 
@@ -262,7 +386,78 @@ common::Result<void> DesktopDuplicator::capture(
     return common::Result<void>{};
 }
 
+common::Result<void> DesktopDuplicator::captureGdi(CapturedFrame& frame) {
+    if (m_memoryDc == nullptr || m_bits == nullptr) {
+        return common::Result<void>::failure("GDI capture not initialized");
+    }
+    if (::BitBlt(m_memoryDc, 0, 0, m_width, m_height, m_screenDc,
+                 m_captureRect.left, m_captureRect.top,
+                 SRCCOPY | CAPTUREBLT) == FALSE) {
+        return common::Result<void>::failure("BitBlt failed");
+    }
+
+    // GDI 不画光标，这里补上，否则远程端看不到鼠标。
+    CURSORINFO cursor{};
+    cursor.cbSize = sizeof(cursor);
+    if (::GetCursorInfo(&cursor) != FALSE && (cursor.flags & CURSOR_SHOWING) != 0) {
+        ICONINFO iconInfo{};
+        if (::GetIconInfo(cursor.hCursor, &iconInfo) != FALSE) {
+            const int x = cursor.ptScreenPos.x - m_captureRect.left -
+                          static_cast<int>(iconInfo.xHotspot);
+            const int y = cursor.ptScreenPos.y - m_captureRect.top -
+                          static_cast<int>(iconInfo.yHotspot);
+            ::DrawIconEx(m_memoryDc, x, y, cursor.hCursor, 0, 0, 0, nullptr,
+                         DI_NORMAL);
+            if (iconInfo.hbmMask != nullptr) {
+                ::DeleteObject(iconInfo.hbmMask);
+            }
+            if (iconInfo.hbmColor != nullptr) {
+                ::DeleteObject(iconInfo.hbmColor);
+            }
+        }
+    }
+
+    frame.width = m_width;
+    frame.height = m_height;
+    frame.monitorIndex = m_monitorIndex;
+    frame.bgra.resize(static_cast<std::size_t>(m_width) * m_height * 4);
+    const auto* source = static_cast<const std::uint8_t*>(m_bits);
+    const std::size_t rowBytes = static_cast<std::size_t>(m_width) * 4;
+    for (int row = 0; row < m_height; ++row) {
+        std::uint8_t* destination =
+            frame.bgra.data() + static_cast<std::size_t>(row) * rowBytes;
+        std::memcpy(destination, source + static_cast<std::size_t>(row) * rowBytes,
+                    rowBytes);
+        // GDI 的 32bpp DIB 不写 alpha，补成不透明，避免纹理全透明。
+        for (int column = 0; column < m_width; ++column) {
+            destination[static_cast<std::size_t>(column) * 4 + 3] = 255;
+        }
+    }
+    return common::Result<void>{};
+}
+
+void DesktopDuplicator::resetGdi() noexcept {
+    if (m_memoryDc != nullptr && m_oldBitmap != nullptr) {
+        ::SelectObject(m_memoryDc, m_oldBitmap);
+        m_oldBitmap = nullptr;
+    }
+    if (m_bitmap != nullptr) {
+        ::DeleteObject(m_bitmap);
+        m_bitmap = nullptr;
+    }
+    if (m_memoryDc != nullptr) {
+        ::DeleteDC(m_memoryDc);
+        m_memoryDc = nullptr;
+    }
+    if (m_screenDc != nullptr) {
+        ::ReleaseDC(nullptr, m_screenDc);
+        m_screenDc = nullptr;
+    }
+    m_bits = nullptr;
+}
+
 void DesktopDuplicator::reset() noexcept {
+    resetGdi();
     m_staging.Reset();
     m_duplication.Reset();
     if (m_context) {
@@ -271,6 +466,7 @@ void DesktopDuplicator::reset() noexcept {
     }
     m_context.Reset();
     m_device.Reset();
+    m_mode = Mode::None;
     m_width = 0;
     m_height = 0;
     m_stagingWidth = 0;

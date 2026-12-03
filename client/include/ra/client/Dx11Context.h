@@ -44,7 +44,7 @@ private:
 
     common::ComPtr<ID3D11Device> m_device;
     common::ComPtr<ID3D11DeviceContext> m_context;
-    common::ComPtr<IDXGISwapChain1> m_swapChain;
+    common::ComPtr<IDXGISwapChain> m_swapChain;
     common::ComPtr<ID3D11RenderTargetView> m_renderTargetView;
 
     std::uint32_t m_width = 0;

@@ -174,3 +174,24 @@ sc.exe start "XSRemoteServer"
 - 客户端 A/B 经 TLS 登录成功
 - 服务端 `0.0.0.0:8443`，UDP 中继 `0.0.0.0:8444`
 - VS2022/vcpkg 工程已保留，但本机无 MSVC，未执行正式构建
+
+## 网页控制台（2026-12-02 起）
+
+服务端不再有命令行窗口，管理通过内置网页控制台完成：
+
+1. 首次启动会在 `%LOCALAPPDATA%\RemoteAssist\data\admin_token.txt` 生成访问令牌，
+   日志 `logs/server.log` 里会打印一次带令牌的完整地址。
+2. 推荐只监听本机，用 SSH 隧道访问：
+
+   ```bash
+   ssh -L 8550:127.0.0.1:8550 user@your-server
+   # 浏览器打开 http://127.0.0.1:8550/ ，输入令牌
+   ```
+
+3. 必须直接暴露时，放在 Nginx/Caddy 后面做 TLS + Basic Auth，并只放行反向代理的源地址。
+4. 监控探活：`GET /healthz` 返回 `ok`（不需要令牌）。
+5. 轮换令牌：删掉 `admin_token.txt` 后重启服务端，或在启动参数里用 `--admin-token` 固定。
+6. 双击 exe 会自动用默认浏览器打开控制台；用脚本/服务启动时加 `--no-open-console`，
+   避免在无人值守环境里拉起浏览器（服务在 session 0 时本身也不会打开）。
+7. 以 Windows 服务运行（`sc.exe create ... binPath= "...exe" --bind ... --admin-port 8550`）
+   时进程在 session 0，不会弹任何窗口；启动失败只写日志，不阻塞服务控制管理器。

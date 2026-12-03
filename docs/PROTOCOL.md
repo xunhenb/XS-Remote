@@ -1,6 +1,6 @@
 # XS Remote 通信协议（v0.2 实现版）
 
-> 状态：账号、设备、会话、UDP 视频/KCP 输入、UDP 中继、TCP 文件通道和 TLS 信令入口已实现。媒体/文件的应用层 AEAD 尚未实现，见第 7 节。
+> 状态：账号、设备、会话、UDP H.264 视频/KCP 输入、UDP 中继、TCP 文件通道和 TLS 信令入口已实现。视频为 Media Foundation 硬件 H.264（软件兜底），媒体/文件的应用层 AEAD 尚未实现，见第 7 节。
 >
 > 字节序：除特别注明外，所有整数均为**网络字节序（大端）**。文本均为 UTF-8。
 
@@ -224,6 +224,7 @@ flags：
 | 3 | NACK | 4 B `frameId` + N 个 2 B 丢失索引 |
 | 4 | Probe | 空（用于中继学习端点/保活） |
 | 5 | ProbeAck | 空 |
+| 6 | Control | 1 B 子类型：`1` = 请求 IDR（关键帧） |
 
 NACK 最多 2 轮，接收端每 20 ms 检查缺失分片；发送端缓存最近 4 帧用于重传。
 
@@ -245,6 +246,49 @@ i32 data        // button mask / wheel delta / virtual key / monitor index
 
 - `VideoConfig` 用 `x=quality, y=fps`，主控端实时调节时发送。
 - KCP 提供可靠有序、低延迟；视频通道本身不重传整帧，只对缺片发 NACK。
+
+### 3.4 H.264 视频编码
+
+- 每个 `frameId` 对应**一个 H.264 访问单元（Annex-B）**，SPS/PPS 在首个 IDR 前内联；
+  不再是一帧一张 JPEG。
+- `flags.KEYFRAME` 现在有真实含义：置位表示该帧是 IDR，接收端从这里重新对齐。
+- 接收端发现丢帧（组帧超时、`frameId` 不连续）或解码失败时，向对端发
+  `kind=Control`、负载 `1` 的 IDR 请求；发送端把下一帧强制编码成 IDR。
+  在 IDR 到达前，接收端丢弃所有 P 帧，避免花屏扩散。
+- 编码器优先枚举 MF 硬件 MFT（NVENC / QSV / AMF），不可用时退回系统软件编码器；
+  编码分辨率按 16 对齐（1080p 输出 1088 行，最后 8 行是填充）。
+- 画质滑杆 1-100 映射为码率：1080p 下 q50≈2.6 Mbps、q75≈5.6 Mbps、q100≈12 Mbps，
+  再按分辨率缩放，并用 `maxBitrateMbps` 封顶。CBR、无 B 帧、无限 GOP、按需 IDR。
+
+### 3.5 拥塞控制与丢包恢复
+
+- 接收端每 200 ms 通过 KCP 发一条 `ReceiverReport`（16 B 输入事件，`type=7`）：
+  `x` = 丢包千分比，`y` = 最近 RTT（ms）。
+- RTT 用 `Probe/ProbeAck` 测：每秒发一次 8 B 时间戳，对端原样回显。
+- 发送端 AIMD：
+  - 丢包 ≥ 8% 或 RTT > 3×base+100 ms：码率 ×0.7；
+  - 丢包 ≥ 3% 或 RTT > 2×base+50 ms：×0.85；
+  - 丢包 ≥ 0.8%：×0.95；
+  - 连续干净上报（<0.3%）：每 200 ms ×1.15，连续 3 次后 ×1.3。
+- 码率变化超过 25% 时重建编码器（部分硬件 MFT 不认运行中的 MeanBitRate），
+  重建间隔 ≥700 ms；小幅变化走 `CODECAPI_AVEncCommonMeanBitRate`。
+- 码率压到画质上限的 1/3 仍丢包 → 帧率降到 66%；压到 1/5 → 降到 50%；
+  链路恢复后回到 100%。
+- 丢包补救：
+  - 组帧 60 ms 未齐即判丢，NACK 每 10 ms 一轮、最多 3 轮，NACK 本身发两份；
+  - 丢帧/解码失败 → 发 `Control{1}` 请求 IDR（发两份），每 150 ms 重试；
+  - 等 IDR 期间丢弃所有 P 帧；硬件编码器自身约 30 帧一个自动 IDR，
+    相当于 1 s 的兜底刷新。
+
+### 3.6 前向纠错（FEC）
+
+- 单帧数据分片上限降到 1100 B（`kMaxVideoChunkBytes`），给冗余包留出空间。
+- 每帧按 `i % P == group` 分成 P 组，每组发一个 XOR 校验包：
+  - 包头 `flags` 置 `FEC`，`pktCount` 仍是数据包数，`reserved[0]` = P；
+  - 负载 = 4 B 大端 `maxLen` + `maxLen` 字节 XOR（不足补 0）。
+- 关键帧 P≈N/4，P 帧 P≈N/10，上限 32；N<3 不发 FEC。
+- 接收端每组缺 1 个包时本地异或还原，不占 RTT；还原后仍缺的才走 NACK。
+  还原包尾部可能带 0 填充，对 H.264 Annex-B 是合法的 trailing_zero_8bits。
 
 ## 4. 文件通道
 

@@ -15,6 +15,10 @@ inline constexpr std::size_t kVideoHeaderSize = 24;
 inline constexpr std::size_t kMaxDatagramBytes = 1200;
 inline constexpr std::size_t kMaxVideoPayloadBytes =
     kMaxDatagramBytes - kMediaEnvelopeSize - kVideoHeaderSize;
+
+// 单帧数据分片上限。留出 4 字节长度 + 冗余包空间，保证 FEC 包也不超过 MTU。
+inline constexpr std::size_t kMaxVideoChunkBytes = 1100;
+inline constexpr std::size_t kFecHeaderBytes = 4;
 inline constexpr std::uint16_t kVideoMagic = 0x5241;  // "RA"
 inline constexpr std::uint8_t kVideoVersion = 1;
 
@@ -38,6 +42,7 @@ struct VideoHeader {
     std::uint16_t packetIndex = 0;
     std::uint16_t packetCount = 0;
     std::uint8_t quality = 0;
+    std::uint8_t reserved[3] = {0, 0, 0};  // FEC 包用 reserved[0] 存冗余包数
     std::uint64_t sendTimestampUs = 0;
 };
 

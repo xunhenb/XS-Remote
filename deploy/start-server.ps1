@@ -5,6 +5,7 @@ param(
     [int]$Port = 8443,
     [int]$RelayPort = 8444,
     [int]$Threads = 4,
+    [int]$AdminPort = 8550,
     [string]$CertFile = (Join-Path (Split-Path -Parent $PSScriptRoot) "certs\server.crt"),
     [string]$KeyFile = (Join-Path (Split-Path -Parent $PSScriptRoot) "certs\server.key"),
     [string]$ServerExe = (Join-Path (Split-Path -Parent $PSScriptRoot) "dist\XS Remote Server.exe")
@@ -24,10 +25,13 @@ foreach ($dll in @("libssl-3-x64.dll", "libcrypto-3-x64.dll")) {
     }
 }
 
+Write-Host "网页控制台: http://127.0.0.1:$AdminPort/  （令牌见 data\admin_token.txt，服务端不显示命令行窗口）"
+
 & $ServerExe `
     --bind $BindAddress `
     --port $Port `
     --relay-port $RelayPort `
     --tls-cert $CertFile `
     --tls-key $KeyFile `
-    --threads $Threads
+    --threads $Threads `
+    --admin-port $AdminPort

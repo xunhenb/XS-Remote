@@ -30,6 +30,7 @@ struct CapturedFrame {
     std::vector<std::uint8_t> bgra;
 };
 
+// 桌面采集：Win8+ 用 DXGI Desktop Duplication；Win7 自动退回 GDI BitBlt。
 class DesktopDuplicator {
 public:
     DesktopDuplicator() = default;
@@ -48,14 +49,31 @@ public:
     [[nodiscard]] int monitorIndex() const noexcept { return m_monitorIndex; }
     [[nodiscard]] int width() const noexcept { return m_width; }
     [[nodiscard]] int height() const noexcept { return m_height; }
+    [[nodiscard]] bool usingGdi() const noexcept { return m_mode == Mode::Gdi; }
 
 private:
+    enum class Mode { None, Dxgi, Gdi };
+
+    [[nodiscard]] common::Result<void> initializeDxgi(int monitorIndex);
+    [[nodiscard]] common::Result<void> initializeGdi(int monitorIndex);
     [[nodiscard]] common::Result<void> createStaging(UINT width, UINT height);
+    [[nodiscard]] common::Result<void> captureGdi(CapturedFrame& frame);
+    void resetGdi() noexcept;
+    [[nodiscard]] static common::Result<std::vector<MonitorInfo>> enumerateMonitorsGdi();
+
+    Mode m_mode = Mode::None;
 
     common::ComPtr<ID3D11Device> m_device;
     common::ComPtr<ID3D11DeviceContext> m_context;
     common::ComPtr<IDXGIOutputDuplication> m_duplication;
     common::ComPtr<ID3D11Texture2D> m_staging;
+
+    HDC m_screenDc = nullptr;
+    HDC m_memoryDc = nullptr;
+    HBITMAP m_bitmap = nullptr;
+    HBITMAP m_oldBitmap = nullptr;
+    void* m_bits = nullptr;
+    RECT m_captureRect{};
 
     int m_monitorIndex = 0;
     int m_width = 0;

@@ -12,8 +12,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "codec/JpegCodec.h"
+#include "codec/H264Codec.h"
 #include "input/InputCodec.h"
+#include "net/CongestionControl.h"
 #include "ra/common/MediaProtocol.h"
 #include "ra/common/Models.h"
 #include "ra/common/UdpSocket.h"
@@ -23,7 +24,6 @@ namespace ra::client {
 class DesktopDuplicator;
 class InputInjector;
 class KcpChannel;
-class WicJpegEncoder;
 
 struct RemoteSessionOptions {
     std::string sessionId;
@@ -39,6 +39,8 @@ struct RemoteSessionOptions {
     int fps = 30;
     int jitterFrames = 1;
     int captureScalePercent = 100;
+    int maxBitrateKbps = 50000;
+    bool enableFec = true;
 };
 
 struct SessionStats {
@@ -49,6 +51,12 @@ struct SessionStats {
     int width = 0;
     int height = 0;
     int monitorCount = 1;
+    int keyframes = 0;
+    int recoveries = 0;
+    int targetBitrateKbps = 0;
+    int rttMs = 0;
+    int lossPermille = 0;
+    int fecRecovered = 0;
 };
 
 // 远程会话媒体层：控制端接收视频并发送输入；被控端采集/编码/发送视频，
@@ -86,6 +94,9 @@ private:
         std::chrono::steady_clock::time_point createdAt;
         std::chrono::steady_clock::time_point lastPacketAt;
         int nackCount = 0;
+        bool keyframe = false;
+        std::uint16_t parityCount = 0;
+        std::vector<std::vector<std::uint8_t>> parity;
     };
 
     void receiveLoop();
@@ -97,13 +108,20 @@ private:
     void handleNack(std::span<const std::uint8_t> bytes);
     void serviceAssemblies();
     void drainKcpMessages();
-    void deliverFrame(std::vector<std::uint8_t> jpeg, std::uint64_t sendTimestampUs);
+    void deliverFrame(std::vector<std::uint8_t> accessUnit, std::uint64_t sendTimestampUs,
+                      std::uint32_t frameId, bool keyframe);
     void sendDatagram(std::span<const std::uint8_t> payload);
     void sendEnvelope(
         common::MediaPacketKind kind, std::span<const std::uint8_t> payload);
     void resendFrame(std::uint32_t frameId, const std::vector<std::uint16_t>& indices);
     void updateStats(float latencyMs, std::uint16_t quality, bool lost);
-    void sendVideoFrame(std::vector<std::uint8_t> jpeg, std::uint64_t timestampUs);
+    void sendVideoFrame(std::vector<std::uint8_t> accessUnit, bool keyframe,
+                        std::uint64_t timestampUs);
+    void requestKeyframe(const char* reason);
+    void recoverAssembly(FrameAssembly& assembly);
+    void sendVideoInfo(int width, int height);
+    void sendProbe();
+    void resetDecoderState();
 
     RemoteSessionOptions m_options;
     StatusCallback m_statusCallback;
@@ -117,9 +135,9 @@ private:
     bool m_dualPath = false;
     std::unique_ptr<KcpChannel> m_kcp;
     std::unique_ptr<DesktopDuplicator> m_capture;
-    std::unique_ptr<WicJpegEncoder> m_encoder;
+    std::unique_ptr<IVideoEncoder> m_encoder;
     std::unique_ptr<InputInjector> m_injector;  // receiver thread
-    std::unique_ptr<WicJpegDecoder> m_decoder;  // receiver thread
+    std::unique_ptr<H264Decoder> m_decoder;     // receiver thread
 
     std::thread m_receiveThread;
     std::thread m_captureThread;
@@ -140,6 +158,28 @@ private:
     std::atomic<int> m_quality{75};
     std::atomic<int> m_fps{30};
     std::atomic<int> m_selectedMonitor{0};
+    std::atomic<bool> m_forceKeyframe{true};
+
+    // 接收线程私有：H.264 丢帧后必须等 IDR 才能继续解码。
+    bool m_waitingForKeyframe = true;
+    std::uint32_t m_lastDeliveredFrameId = 0;
+    std::chrono::steady_clock::time_point m_lastKeyframeRequest{};
+    int m_keyframeRequestCount = 0;
+    int m_appliedQuality = -1;
+    int m_keyframesReceived = 0;
+    int m_recoveries = 0;
+    std::atomic<int> m_fecRecovered{0};
+    int m_visibleWidth = 0;
+    int m_visibleHeight = 0;
+
+    CongestionController m_cc;
+    std::atomic<int> m_targetBitrateKbps{4000};
+    std::atomic<int> m_qualityCapKbps{8000};
+    std::atomic<int> m_rttMs{0};
+    std::atomic<int> m_congestionFpsScale{100};
+    std::atomic<std::uint32_t> m_packetsSeen{0};
+    std::atomic<std::uint32_t> m_missingPackets{0};
+    std::atomic<std::uint64_t> m_lastProbeSentUs{0};
 
     std::atomic<std::uint64_t> m_framesInWindow{0};
     std::atomic<std::uint64_t> m_bytesInWindow{0};

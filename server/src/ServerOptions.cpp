@@ -116,6 +116,52 @@ common::Result<ServerCommandLine> parseCommandLine(int argc, char* argv[]) {
             continue;
         }
 
+        if (argument == "--admin-bind") {
+            if (index + 1 >= argc) {
+                return common::Result<ServerCommandLine>::failure(
+                    "--admin-bind requires an address");
+            }
+            commandLine.options.adminBind = argv[++index];
+            if (commandLine.options.adminBind.empty()) {
+                return common::Result<ServerCommandLine>::failure(
+                    "--admin-bind address must not be empty");
+            }
+            continue;
+        }
+        if (argument == "--admin-port") {
+            if (index + 1 >= argc) {
+                return common::Result<ServerCommandLine>::failure(
+                    "--admin-port requires a number");
+            }
+            std::uint32_t port = 0;
+            if (!parseUnsigned<std::uint32_t>(argv[++index], port) || port > 65535) {
+                return common::Result<ServerCommandLine>::failure(
+                    "--admin-port must be in [0, 65535] (0 disables the web console)");
+            }
+            commandLine.options.adminPort = static_cast<std::uint16_t>(port);
+            continue;
+        }
+        if (argument == "--admin-token") {
+            if (index + 1 >= argc) {
+                return common::Result<ServerCommandLine>::failure(
+                    "--admin-token requires a value");
+            }
+            commandLine.options.adminToken = argv[++index];
+            continue;
+        }
+        if (argument == "--console") {
+            commandLine.options.showConsole = true;
+            continue;
+        }
+        if (argument == "--no-open-console") {
+            commandLine.options.openConsole = false;
+            continue;
+        }
+        if (argument == "--open-console") {
+            commandLine.options.openConsole = true;
+            continue;
+        }
+
         if (argument == "--threads") {
             if (index + 1 >= argc) {
                 return common::Result<ServerCommandLine>::failure("--threads requires a number");
@@ -150,14 +196,19 @@ std::string serverUsage() {
         "  --tls-cert <PEM>       服务器证书（含完整链）\n"
         "  --tls-key <PEM>        服务器私钥\n"
         "  --threads <n>          asio 工作线程数，范围 [1, 32]\n"
+        "  --admin-bind <地址>    网页控制台监听地址，默认 127.0.0.1\n"
+        "  --admin-port <端口>    网页控制台端口，默认 8550，0 = 关闭\n"
+        "  --admin-token <令牌>   控制台访问令牌；绑非本机地址时必须设置\n"
+        "  --console              额外开一个命令行窗口（默认无窗口，不显示 cmd）\n"
+        "  --no-open-console      启动时不自动打开浏览器（服务/脚本调用时用）\n"
         "  -h, --help             显示帮助\n"
         "  -v, --version          显示版本\n"
         "\n"
         "示例:\n"
         "  XS Remote Server.exe --bind 0.0.0.0 --port 8443 --tls-cert certs\\server.crt --tls-key certs\\server.key\n"
         "\n"
-        "按 Ctrl+C 停止服务。日志目录:\n"
-        "  %LOCALAPPDATA%\\RemoteAssist\\logs\\server.log\n";
+        "默认无控制台窗口；管理请打开 http://127.0.0.1:8550/ 。\n"
+        "日志目录: %LOCALAPPDATA%\\RemoteAssist\\logs\\server.log\n";
 }
 
 }  // namespace ra::server

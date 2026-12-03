@@ -26,7 +26,12 @@ public:
     void show(int showCommand);
     void hide();
     void showWindow();
-    void minimize();
+    void minimize();        // 最小化到任务栏
+    void hideToTray();      // 隐藏到托盘
+    void maximize();
+    void restore();
+    void toggleMaximize();
+    [[nodiscard]] bool maximized() const noexcept;
     void startDrag();
     void requestClose();
     void close();
@@ -38,7 +43,10 @@ public:
 
     [[nodiscard]] HWND handle() const noexcept { return m_hwnd; }
     [[nodiscard]] bool closed() const noexcept { return m_closed; }
-    [[nodiscard]] bool minimized() const noexcept { return m_minimized; }
+    // 直接问系统，避免 WM_SIZE 丢失后 m_minimized 一直停在 true 导致不再渲染。
+    [[nodiscard]] bool minimized() const noexcept {
+        return m_hwnd != nullptr && ::IsIconic(m_hwnd) != FALSE;
+    }
     [[nodiscard]] std::pair<int, int> clientSize() const noexcept;
 
 private:

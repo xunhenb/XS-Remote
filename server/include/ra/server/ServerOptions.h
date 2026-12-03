@@ -15,6 +15,13 @@ struct ServerOptions {
     std::uint16_t relayPort = 0;
     std::string tlsCertFile;
     std::string tlsKeyFile;
+
+    // 网页控制台：默认只监听本机；0 表示关闭。
+    std::string adminBind = "127.0.0.1";
+    std::uint16_t adminPort = 8550;
+    std::string adminToken;
+    bool showConsole = false;
+    bool openConsole = true;  // 双击启动时自动用默认浏览器打开控制台
 };
 
 struct ServerCommandLine {

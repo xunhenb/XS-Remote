@@ -9,10 +9,13 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <future>
+#include <cmath>
 #include <system_error>
 #include <utility>
 
 #include <Windows.h>
+#include <psapi.h>
 #include <asio/error.hpp>
 #include <asio/ip/address.hpp>
 #include <asio/post.hpp>
@@ -20,6 +23,10 @@
 #include <spdlog/spdlog.h>
 
 #include "ra/common/Crypto.h"
+
+#ifndef RA_VERSION
+#define RA_VERSION "1.1.0"
+#endif
 
 namespace ra::server {
 namespace {
@@ -110,6 +117,8 @@ ServerApp::~ServerApp() {
 }
 
 common::Result<void> ServerApp::start() {
+    m_startedAt = std::chrono::steady_clock::now();
+    m_startedAtIso = utcNowIso8601();
     auto accountLoad = m_accounts.load();
     if (!accountLoad) {
         return accountLoad;
@@ -347,7 +356,7 @@ void ServerApp::handleFrame(
     if (frame.type == common::SignalType::Hello) {
         sendJson(connection, common::SignalType::Hello,
                  json{{"server", "XS Remote Server"},
-                      {"version", "0.2.0"},
+                      {"version", "1.1.0"},
                       {"relayPort", m_relayPort}});
         return;
     }
@@ -1137,7 +1146,7 @@ void ServerApp::pollAdminConsole(const std::error_code& error) {
         if (input == '\r') {
             std::cout << '\n';
             if (!m_adminInput.empty()) {
-                executeAdminCommand(m_adminInput);
+                std::cout << executeAdminCommand(m_adminInput) << std::flush;
                 m_adminInput.clear();
             }
             std::cout << "xs> " << std::flush;
@@ -1157,14 +1166,15 @@ void ServerApp::pollAdminConsole(const std::error_code& error) {
         [this](const std::error_code& nextError) { pollAdminConsole(nextError); });
 }
 
-void ServerApp::executeAdminCommand(std::string_view command) {
+std::string ServerApp::executeAdminCommand(std::string_view command) {
     std::istringstream input{std::string(command)};
     std::string verb;
     input >> verb;
+    std::ostringstream out;
 
-    if (verb == "help") {
-        std::cout
-            << "命令:\n"
+    if (verb.empty() || verb == "help") {
+        out << "命令:\n"
+               "  status                        服务端状态摘要\n"
                "  users                         列出账号\n"
                "  sessions                      最近 20 条会话\n"
                "  disable <用户名>              禁用账号\n"
@@ -1173,95 +1183,251 @@ void ServerApp::executeAdminCommand(std::string_view command) {
                "  delete <用户名>               删除账号\n"
                "  kick <用户名>                 强制下线\n"
                "  quit                          退出\n";
-        return;
+        return out.str();
+    }
+    if (verb == "status") {
+        const auto snapshot = adminSnapshot();
+        out << "版本 " << RA_VERSION << "  运行 " << snapshot.value("uptimeSeconds", 0)
+            << " 秒\n"
+            << "监听 " << snapshot.value("bind", std::string{}) << ":"
+            << snapshot.value("port", 0) << "  中继 UDP " << snapshot.value("relayPort", 0)
+            << "\n"
+            << "连接 " << snapshot.value("connections", 0) << "  在线设备 "
+            << snapshot.value("onlineDevices", 0) << "/" << snapshot.value("totalDevices", 0)
+            << "  活跃会话 " << snapshot.value("activeSessions", 0) << "  账号 "
+            << snapshot.value("accounts", 0) << "\n";
+        return out.str();
     }
     if (verb == "users") {
         const auto users = m_accounts.listUsers();
         if (!users) {
-            std::cout << "error: " << users.error() << '\n';
-            return;
+            out << "error: " << users.error() << '\n';
+            return out.str();
+        }
+        if (users.value().empty()) {
+            out << "还没有账号\n";
+            return out.str();
         }
         for (const auto& user : users.value()) {
-            std::cout << user.username << "  " << user.email << "  "
-                      << (user.disabled ? "已禁用" : "正常") << "  last="
-                      << user.lastLoginAt << '\n';
+            out << user.username << "  " << user.email << "  "
+                << (user.disabled ? "已禁用" : "正常") << "  last=" << user.lastLoginAt
+                << '\n';
         }
-        return;
+        return out.str();
     }
     if (verb == "sessions") {
         const auto sessions = m_accounts.listSessionLogs();
         if (!sessions) {
-            std::cout << "error: " << sessions.error() << '\n';
-            return;
+            out << "error: " << sessions.error() << '\n';
+            return out.str();
+        }
+        if (sessions.value().empty()) {
+            out << "还没有会话记录\n";
+            return out.str();
         }
         const std::size_t start =
             sessions.value().size() > 20 ? sessions.value().size() - 20 : 0;
         for (std::size_t index = start; index < sessions.value().size(); ++index) {
             const auto& session = sessions.value()[index];
-            std::cout << session.startedAt << " -> " << session.endedAt << "  "
-                      << session.controllerDevice << " -> " << session.targetDevice
-                      << "  " << session.reason << '\n';
+            out << session.startedAt << " -> " << session.endedAt << "  "
+                << session.controllerDevice << " -> " << session.targetDevice << "  "
+                << session.reason << '\n';
         }
-        return;
+        return out.str();
     }
 
     std::string username;
     input >> username;
     if (username.empty()) {
-        std::cout << "缺少用户名\n";
-        return;
+        out << "缺少用户名\n";
+        return out.str();
     }
 
     if (verb == "disable" || verb == "enable") {
         const bool disabled = verb == "disable";
         const auto result = m_accounts.setDisabled(username, disabled);
         if (!result) {
-            std::cout << "error: " << result.error() << '\n';
+            out << "error: " << result.error() << '\n';
         } else {
-            std::cout << username << (disabled ? " 已禁用" : " 已启用") << '\n';
+            out << username << (disabled ? " 已禁用" : " 已启用") << '\n';
             if (disabled) {
                 kickUser(username, "account disabled");
             }
         }
-        return;
+        return out.str();
     }
     if (verb == "delete") {
         kickUser(username, "account deleted");
         const auto result = m_accounts.deleteUser(username);
-        std::cout << (result ? "deleted" : "error: " + result.error()) << '\n';
-        return;
+        out << (result ? "账号已删除" : "error: " + result.error()) << '\n';
+        return out.str();
     }
     if (verb == "resetpwd") {
         std::string password;
         input >> password;
         if (password.size() < 8) {
-            std::cout << "password must be at least 8 characters\n";
-            return;
+            out << "密码至少需要 8 个字符\n";
+            return out.str();
         }
         const auto authHash = common::deriveClientAuthHash(username, password);
         if (authHash.empty()) {
-            std::cout << "cannot derive password verifier\n";
-            return;
+            out << "无法生成密码校验值\n";
+            return out.str();
         }
         const auto result = m_accounts.resetPassword(username, authHash);
         if (!result) {
-            std::cout << "error: " << result.error() << '\n';
+            out << "error: " << result.error() << '\n';
         } else {
-            std::cout << "password reset for " << username << '\n';
+            out << username << " 的密码已重置\n";
             kickUser(username, "password reset");
         }
-        return;
+        return out.str();
     }
     if (verb == "kick") {
         kickUser(username, "kicked by administrator");
-        std::cout << "kick requested\n";
-        return;
+        out << "已请求下线: " << username << '\n';
+        return out.str();
     }
     if (verb == "quit") {
+        out << "服务端正在退出…\n";
         requestStop();
-        return;
+        return out.str();
     }
-    std::cout << "unknown command; type 'help'\n";
+    out << "unknown command; type 'help'\n";
+    return out.str();
+}
+
+std::string ServerApp::runAdminCommand(const std::string& command) {
+    if (m_stopping.load(std::memory_order_relaxed)) {
+        return "服务端正在停止，命令未执行\n";
+    }
+    auto promise = std::make_shared<std::promise<std::string>>();
+    auto future = promise->get_future();
+    asio::post(m_io, [this, command, promise]() {
+        std::string output;
+        try {
+            output = executeAdminCommand(command);
+        } catch (const std::exception& ex) {
+            output = std::string("命令执行失败: ") + ex.what();
+        }
+        promise->set_value(std::move(output));
+    });
+    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+        return "命令执行超时（服务端正忙）\n";
+    }
+    return future.get();
+}
+
+nlohmann::json ServerApp::adminSnapshot() const {
+    json snapshot;
+    snapshot["version"] = RA_VERSION;
+    snapshot["pid"] = static_cast<std::uint32_t>(::GetCurrentProcessId());
+    snapshot["startedAt"] = m_startedAtIso;
+    snapshot["uptimeSeconds"] = static_cast<std::int64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() -
+                                                         m_startedAt)
+            .count());
+    snapshot["bind"] = m_options.bindAddress;
+    snapshot["port"] = m_options.port;
+    snapshot["relayPort"] = m_relayPort;
+    snapshot["adminPort"] = m_options.adminPort;
+    snapshot["threads"] = m_options.ioThreads;
+
+    std::size_t accounts = 0;
+    std::size_t disabledAccounts = 0;
+    std::size_t recentSessions = 0;
+    if (const auto users = m_accounts.listUsers(); users) {
+        accounts = users.value().size();
+        for (const auto& user : users.value()) {
+            if (user.disabled) {
+                ++disabledAccounts;
+            }
+        }
+    }
+    if (const auto logs = m_accounts.listSessionLogs(); logs) {
+        recentSessions = logs.value().size();
+    }
+
+    json devices = json::array();
+    std::size_t onlineDevices = 0;
+    json sessions = json::array();
+    std::size_t activeSessions = 0;
+    std::size_t connections = 0;
+    {
+        const std::scoped_lock lock(m_stateMutex);
+        connections = m_connections.size();
+        for (const auto& [key, device] : m_devices) {
+            const auto slash = key.find('/');
+            json item;
+            item["username"] = slash == std::string::npos ? "" : key.substr(0, slash);
+            item["deviceId"] = device.deviceId;
+            item["name"] = device.name;
+            item["os"] = device.os;
+            item["lanIp"] = device.lanIp;
+            item["publicIp"] = device.publicIp;
+            item["udpPort"] = device.udpPort;
+            item["online"] = device.online;
+            item["lastSeenMs"] = device.lastSeenMs;
+            devices.push_back(std::move(item));
+            if (device.online) {
+                ++onlineDevices;
+            }
+        }
+        std::sort(devices.begin(), devices.end(), [](const json& a, const json& b) {
+            if (a.value("online", false) != b.value("online", false)) {
+                return a.value("online", false);
+            }
+            return a.value("name", std::string{}) < b.value("name", std::string{});
+        });
+        for (const auto& [id, session] : m_sessions) {
+            json item;
+            item["id"] = session.id;
+            item["controllerUser"] = session.controllerUsername;
+            item["controllerDevice"] = session.controllerDevice.name;
+            item["targetUser"] = session.targetUsername;
+            item["targetDevice"] = session.targetDevice.name;
+            item["active"] = session.active;
+            item["relay"] = session.forceRelay;
+            item["startedAt"] = session.startedAt;
+            sessions.push_back(std::move(item));
+            if (session.active) {
+                ++activeSessions;
+            }
+        }
+    }
+
+    snapshot["accounts"] = accounts;
+    snapshot["disabledAccounts"] = disabledAccounts;
+    snapshot["recentSessions"] = recentSessions;
+    snapshot["totalDevices"] = devices.size();
+    snapshot["onlineDevices"] = onlineDevices;
+    snapshot["activeSessions"] = activeSessions;
+    snapshot["connections"] = connections;
+    snapshot["devices"] = std::move(devices);
+    snapshot["sessions"] = std::move(sessions);
+
+    // 进程内存：动态取 psapi，避免额外链接依赖。
+    using GetProcessMemoryInfoFn = BOOL(WINAPI*)(HANDLE, PROCESS_MEMORY_COUNTERS*, DWORD);
+    static GetProcessMemoryInfoFn memoryInfo = []() -> GetProcessMemoryInfoFn {
+        HMODULE module = ::GetModuleHandleW(L"psapi.dll");
+        if (module == nullptr) {
+            module = ::LoadLibraryW(L"psapi.dll");
+        }
+        if (module == nullptr) {
+            return nullptr;
+        }
+        return reinterpret_cast<GetProcessMemoryInfoFn>(
+            ::GetProcAddress(module, "GetProcessMemoryInfo"));
+    }();
+    double memoryMb = 0.0;
+    if (memoryInfo != nullptr) {
+        PROCESS_MEMORY_COUNTERS counters{};
+        if (memoryInfo(::GetCurrentProcess(), &counters, sizeof(counters)) != FALSE) {
+            memoryMb = static_cast<double>(counters.WorkingSetSize) / (1024.0 * 1024.0);
+        }
+    }
+    snapshot["memoryMb"] = std::round(memoryMb * 10.0) / 10.0;
+    return snapshot;
 }
 
 void ServerApp::loadDevices() {

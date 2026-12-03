@@ -7,6 +7,12 @@ Windows 10/11 x64 远程协助软件：
 
 ![XS Remote 中文界面](docs/xs-remote-cn.png)
 
+> **构建说明**：客户端与服务端 exe 都已在 2026-12-02 用源码重建（Zig + MinGW）。
+> 客户端包含 H.264 视频链路和纯白 ImGui 界面；服务端是无窗口程序，
+> 启动后打开 `http://127.0.0.1:8550/` 使用网页控制台（不再弹 cmd），
+> 首次启动的访问令牌在 `%LOCALAPPDATA%\\RemoteAssist\\data\\admin_token.txt`。
+> 直接双击 exe 会自动用浏览器打开控制台；重复双击只会重开页面，不会起第二个进程。
+
 > **合规声明**：仅允许用于你本人已获得明确授权的设备。被控端首次接受远控必须由本机用户确认；被控端提供托盘图标、被控提示和 `Ctrl+Alt+Shift+Q` 一键断开。禁止用于未授权访问、隐蔽监控或任何违法用途。
 
 ## 功能
@@ -25,7 +31,8 @@ Windows 10/11 x64 远程协助软件：
 ### 远程会话
 
 - DXGI Desktop Duplication 采集
-- WIC JPEG 编码/解码，`IVideoEncoder` 抽象
+- Media Foundation 硬件 H.264 编码（NVENC / QSV / AMF，软件兜底）
+- MF H.264 解码 + CPU NV12→BGRA；按需 IDR、丢帧自动请求关键帧
 - UDP 分片、组帧超时、NACK 重传、去重
 - 视频直连优先，同时发送服务端中继兜底
 - 服务端 UDP 中继，不解析媒体
@@ -177,13 +184,35 @@ XS Remote/
 └─ dist/                     本机构建产物
 ```
 
+
+## Windows 7 32 位兼容模式
+
+检测到 Windows 7 时自动启用：
+
+- 抓屏从 DXGI Desktop Duplication 切到 GDI BitBlt（含光标）
+- 交换链从 flip-model 切到 DISCARD
+- 编码从 MF H.264 切到内置 OpenH264 软件编码（Win7 没有 MF 编码器）
+- 解码仍用系统 MF H.264 解码器
+
+构建（MinGW/Zig）：
+
+```bash
+TARGET=x86-windows-gnu OUT=out-x86 bash 脚本/build_client.sh
+```
+
+Win7 机器需要 SP1 + KB2999226（Universal C Runtime）；x86 的
+`d3dcompiler_47.dll` 随包附带。TLS 需要 32 位 `libssl-3.dll` /
+`libcrypto-3.dll`，没有就只能在可信内网关闭 TLS 使用。
+
+建议 Win7 上用 720p30；1080p 软编大约 20 FPS。
+
 ## 当前限制（必须阅读）
 
 1. **TLS 只保护信令/登录 Channel。UDP 视频、KCP 输入、文件传输目前仍是明文。** 公网生产部署必须再加 WireGuard/IPsec 等加密隧道，或后续给媒体和文件加应用层 AEAD。
 2. 文件传输是两端直接 TCP；双方都在 NAT 后时通常不可达，需要端口映射或 VPN。
 3. FEC 只有协议位，尚未实现。
-4. H.264 硬编只有接口，当前使用 WIC-JPEG。
-5. 采集整帧复制，未消费 DXGI 脏矩形；1080p30 实测约 30 FPS / 37 Mbps。
+4. 视频已切到 H.264 硬编，带 AIMD 拥塞控制（丢包/RTT/降帧率）；没有 BBR 类模型，硬件编码器低码率有下限。
+5. 采集整帧复制，未消费 DXGI 脏矩形；1080p30 实测约 30 FPS / 3–8 Mbps（H.264 CBR）。
 6. 采集缩放尚未应用到编码前图像。
 7. 服务端中继未做每会话带宽令牌桶。
 8. MSVC v143 正式构建未在本机执行；已用 Zig/MinGW 完整构建并运行。
@@ -207,3 +236,5 @@ py -3 .buildtest\tls_verify_test.py
 ```
 
 详细结果见 [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
+
+H.264 改造记录见 `docs/TEST_RESULTS.md` 第 14 节。
