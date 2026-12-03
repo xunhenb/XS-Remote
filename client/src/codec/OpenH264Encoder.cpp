@@ -3,17 +3,69 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
+#include <Windows.h>
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/spdlog.h>
 
-#ifdef RA_ENABLE_OPENH264
 #include "codec_api.h"
-#endif
 
 namespace ra::client {
 namespace {
+
+#if defined(_WIN64)
+constexpr const wchar_t* kDllName = L"openh264-2.5.0-win64.dll";
+#else
+constexpr const wchar_t* kDllName = L"openh264-2.5.0-win32.dll";
+#endif
+constexpr const wchar_t* kDllFallback = L"openh264.dll";
+
+using CreateEncoderFn = int (*)(ISVCEncoder**);
+using DestroyEncoderFn = void (*)(ISVCEncoder*);
+
+struct OpenH264Api {
+    HMODULE module = nullptr;
+    CreateEncoderFn create = nullptr;
+    DestroyEncoderFn destroy = nullptr;
+};
+
+OpenH264Api& api() {
+    static OpenH264Api instance;
+    static std::once_flag once;
+    std::call_once(once, []() {
+#ifdef RA_ENABLE_OPENH264
+        instance.create = &WelsCreateSVCEncoder;
+        instance.destroy = &WelsDestroySVCEncoder;
+#else
+        wchar_t modulePath[MAX_PATH]{};
+        const DWORD length = ::GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+        const std::wstring directory =
+            length > 0 ? std::wstring(modulePath, length) : std::wstring();
+        const std::size_t slash = directory.find_last_of(L"\\/");
+        const std::wstring base =
+            slash == std::wstring::npos ? std::wstring() : directory.substr(0, slash + 1);
+        for (const wchar_t* name : {kDllName, kDllFallback}) {
+            const std::wstring local = base + name;
+            instance.module = ::LoadLibraryW(local.c_str());
+            if (instance.module == nullptr) {
+                instance.module = ::LoadLibraryW(name);
+            }
+            if (instance.module != nullptr) {
+                break;
+            }
+        }
+        if (instance.module != nullptr) {
+            instance.create = reinterpret_cast<CreateEncoderFn>(
+                ::GetProcAddress(instance.module, "WelsCreateSVCEncoder"));
+            instance.destroy = reinterpret_cast<DestroyEncoderFn>(
+                ::GetProcAddress(instance.module, "WelsDestroySVCEncoder"));
+        }
+#endif
+    });
+    return instance;
+}
 
 void bgraToI420(const std::uint8_t* bgra, int width, int height, int stride,
                 std::uint8_t* i420) {
@@ -58,9 +110,7 @@ void bgraToI420(const std::uint8_t* bgra, int width, int height, int stride,
 }  // namespace
 
 struct OpenH264Encoder::Impl {
-#ifdef RA_ENABLE_OPENH264
     ISVCEncoder* encoder = nullptr;
-#endif
     int width = 0;
     int height = 0;
     int fps = 30;
@@ -69,13 +119,13 @@ struct OpenH264Encoder::Impl {
     std::string label = "OpenH264";
 
     void destroy() {
-#ifdef RA_ENABLE_OPENH264
         if (encoder != nullptr) {
             encoder->Uninitialize();
-            WelsDestroySVCEncoder(encoder);
+            if (api().destroy != nullptr) {
+                api().destroy(encoder);
+            }
             encoder = nullptr;
         }
-#endif
     }
 };
 
@@ -86,11 +136,7 @@ OpenH264Encoder::~OpenH264Encoder() {
 }
 
 bool OpenH264Encoder::available() {
-#ifdef RA_ENABLE_OPENH264
-    return true;
-#else
-    return false;
-#endif
+    return api().create != nullptr && api().destroy != nullptr;
 }
 
 std::string OpenH264Encoder::name() const {
@@ -99,18 +145,15 @@ std::string OpenH264Encoder::name() const {
 
 common::Result<void> OpenH264Encoder::configure(
     int width, int height, int fps, int bitrateKbps) {
-#ifndef RA_ENABLE_OPENH264
-    (void)width;
-    (void)height;
-    (void)fps;
-    (void)bitrateKbps;
-    return common::Result<void>::failure("OpenH264 support is not compiled in");
-#else
     if (width <= 0 || height <= 0 || fps <= 0 || bitrateKbps <= 0) {
         return common::Result<void>::failure("invalid OpenH264 parameters");
     }
     if (width % 2 != 0 || height % 2 != 0) {
         return common::Result<void>::failure("OpenH264 requires even dimensions");
+    }
+    if (!available()) {
+        return common::Result<void>::failure(
+            "OpenH264 DLL not found (openh264-2.5.0-win64/win32.dll)");
     }
     if (m_impl->encoder != nullptr && m_impl->width == width &&
         m_impl->height == height && m_impl->fps == fps) {
@@ -120,7 +163,7 @@ common::Result<void> OpenH264Encoder::configure(
 
     m_impl->destroy();
     ISVCEncoder* encoder = nullptr;
-    if (WelsCreateSVCEncoder(&encoder) != 0 || encoder == nullptr) {
+    if (api().create(&encoder) != 0 || encoder == nullptr) {
         return common::Result<void>::failure("WelsCreateSVCEncoder failed");
     }
 
@@ -153,7 +196,7 @@ common::Result<void> OpenH264Encoder::configure(
     layer.uiProfileIdc = PRO_BASELINE;
 
     if (encoder->InitializeExt(&parameters) != 0) {
-        WelsDestroySVCEncoder(encoder);
+        api().destroy(encoder);
         return common::Result<void>::failure("OpenH264 InitializeExt failed");
     }
 
@@ -166,7 +209,6 @@ common::Result<void> OpenH264Encoder::configure(
     spdlog::info("OpenH264 encoder: {}x{}@{} {} kbps", width, height, fps,
                  bitrateKbps);
     return common::Result<void>{};
-#endif
 }
 
 void OpenH264Encoder::setBitrate(int bitrateKbps) {
@@ -174,26 +216,16 @@ void OpenH264Encoder::setBitrate(int bitrateKbps) {
         return;
     }
     m_impl->bitrateKbps = bitrateKbps;
-#ifdef RA_ENABLE_OPENH264
     if (m_impl->encoder == nullptr) {
         return;
     }
     int bitsPerSecond = bitrateKbps * 1000;
     m_impl->encoder->SetOption(ENCODER_OPTION_BITRATE, &bitsPerSecond);
-#endif
 }
 
 common::Result<EncodedVideoFrame> OpenH264Encoder::encode(
     const std::uint8_t* bgra, int width, int height, int stride,
     bool forceKeyframe) {
-#ifndef RA_ENABLE_OPENH264
-    (void)bgra;
-    (void)width;
-    (void)height;
-    (void)stride;
-    (void)forceKeyframe;
-    return common::Result<EncodedVideoFrame>::failure("OpenH264 support is not compiled in");
-#else
     if (bgra == nullptr || width <= 0 || height <= 0 || stride <= 0) {
         return common::Result<EncodedVideoFrame>::failure("invalid BGRA frame");
     }
@@ -252,7 +284,6 @@ common::Result<EncodedVideoFrame> OpenH264Encoder::encode(
     frame.keyframe = info.eFrameType == videoFrameTypeIDR ||
                      info.eFrameType == videoFrameTypeI;
     return frame;
-#endif
 }
 
 }  // namespace ra::client

@@ -1453,7 +1453,10 @@ void ClientApp::drawSessionOverlay() {
                                     videoMin.y + videoHeight * 0.5f - 18.0f),
                              46.0f, IM_COL32(255, 255, 255, 45), 1.6f);
                 ImGui::PushFont(ui::FontsRef().small);
-                const char* waiting = "正在等待远程画面";
+                const char* waiting =
+                    stats.packetsReceived == 0
+                        ? "未收到视频包：检查 UDP 8444 / 41000-41050 防火墙"
+                        : "已收到视频包，正在等待可解码帧";
                 const float textWidth = ImGui::CalcTextSize(waiting).x;
                 dl->AddText(ImVec2(videoMin.x + (contentWidth - textWidth) * 0.5f,
                                    videoMin.y + videoHeight * 0.5f + 18.0f),

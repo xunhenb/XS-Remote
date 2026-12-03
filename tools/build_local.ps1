@@ -68,6 +68,7 @@ function Build-Client {
     $arguments = @('c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O1',
         '-Wl,--subsystem,windows') + $defines + $includes + @(
         '-I', (Join-Path $root 'client/include'), '-I', (Join-Path $root 'client/src'),
+        '-I', (Join-Path $root 'third_party/openh264/api'),
         '-I', $imgui, '-I', (Join-Path $imgui 'backends'), '-I', $kcpRoot) +
         $sources + $commonSources + $imguiSources + @($kcpObject,
         '-lmfplat', '-ld3d11', '-ldxgi', '-ldwmapi', '-ld3dcompiler_47', '-lgdi32', '-luser32',
@@ -96,4 +97,6 @@ function Build-Server {
 if (-not $ServerOnly) { Build-Client }
 if (-not $ClientOnly) { Build-Server }
 
+$openH264 = Join-Path $root 'third_party/openh264/openh264-2.5.0-win64.dll'
+if (Test-Path $openH264) { Copy-Item $openH264 $OutputRoot -Force }
 Get-ChildItem $OutputRoot | Select-Object Name, Length, LastWriteTime

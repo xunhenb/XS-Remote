@@ -174,6 +174,7 @@ if(RA_BUILD_CLIENT)
     target_include_directories(ra_client PRIVATE
         "${CMAKE_SOURCE_DIR}/client/include"
         "${CMAKE_SOURCE_DIR}/client/src"
+        "${CMAKE_SOURCE_DIR}/third_party/openh264/api"
     )
 
     target_link_libraries(ra_client PRIVATE
@@ -215,14 +216,23 @@ if(RA_BUILD_CLIENT)
     )
 
     ra_copy_runtime_dlls(ra_client)
+
+    # OpenH264 动态库必须和 exe 同目录，运行时装不上就退回硬件编码。
+    add_custom_command(TARGET ra_client POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/third_party/openh264/openh264-2.5.0-win64.dll"
+            "$<TARGET_FILE_DIR:ra_client>"
+        COMMENT "Copying OpenH264 runtime DLL"
+    )
 endif()
 
 # ---------------------------------------------------------------------------
 # server：asio 异步 TCP 监听
 # ---------------------------------------------------------------------------
 if(RA_BUILD_SERVER)
-    # GUI 子系统：双击或服务方式启动都不弹 cmd 窗口，管理走网页控制台。
-    add_executable(ra_server WIN32)
+    # 控制台子系统：双击会打开命令行窗口，可直接敲管理命令；
+    # 服务/无人值守用 --no-console 脱离控制台，改走网页控制台。
+    add_executable(ra_server)
     set_target_properties(ra_server PROPERTIES
         OUTPUT_NAME "XS Remote Server"
         FOLDER "server"

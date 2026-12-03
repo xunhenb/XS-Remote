@@ -57,6 +57,7 @@ struct SessionStats {
     int rttMs = 0;
     int lossPermille = 0;
     int fecRecovered = 0;
+    int packetsReceived = 0;
 };
 
 // 远程会话媒体层：控制端接收视频并发送输入；被控端采集/编码/发送视频，

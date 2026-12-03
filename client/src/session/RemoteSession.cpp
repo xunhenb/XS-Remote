@@ -935,8 +935,10 @@ void RemoteSession::deliverFrame(
         m_stats.keyframes = m_keyframesReceived;
         m_stats.recoveries = m_recoveries;
         m_stats.fecRecovered = m_fecRecovered.load();
+        m_stats.packetsReceived = static_cast<int>(m_packetsSeen.load());
         m_stats.targetBitrateKbps = m_targetBitrateKbps.load();
         m_stats.rttMs = m_rttMs.load();
+        m_stats.packetsReceived = static_cast<int>(m_packetsSeen.load());
         if (latency > 0.0f && latency < 5000.0f) {
             m_stats.latencyMs = m_stats.latencyMs == 0.0f
                                     ? latency
@@ -957,6 +959,13 @@ void RemoteSession::captureLoop() {
     m_encoder = createVideoEncoder();
     if (!m_encoder) {
         spdlog::error("no usable H.264 encoder (MF or OpenH264)");
+        {
+            const std::scoped_lock lock(m_statusMutex);
+            m_status = "无可用 H.264 编码器（缺少 OpenH264 DLL）";
+        }
+        if (m_statusCallback) {
+            m_statusCallback(status());
+        }
         return;
     }
     m_capture = std::make_unique<DesktopDuplicator>();
