@@ -277,6 +277,12 @@ void Connection::doWrite() {
                     return;
                 }
 
+                if (self->m_writeQueue.empty()) {
+                    spdlog::error("write completion with empty queue: id={}", self->m_id);
+                    self->m_writing = false;
+                    self->doClose();
+                    return;
+                }
                 self->m_writeQueue.pop_front();
                 self->m_writing = false;
                 self->doWrite();
@@ -291,10 +297,15 @@ void Connection::doClose() {
     std::error_code ignored;
     m_socket.shutdown(asio::ip::tcp::socket::shutdown_both, ignored);
     m_socket.close(ignored);
-    m_writeQueue.clear();
-    m_payload.clear();
+    // 有在途写时不能清队列：async_write 的缓冲区指向 front()，
+    // 提前销毁会让完成回调踩到已释放内存（0xC0000374）。交给写回调收尾。
+    if (!m_writing) {
+        m_writeQueue.clear();
+    }
+    // m_payload 可能是挂起读的缓冲区，同样不能在关闭时释放，留给对象析构。
 
-    spdlog::info("signal connection closed: id={} peer={}", m_id, m_remoteEndpoint);
+    spdlog::info("signal connection closed: id={} peer={} queue={} writing={}",
+                 m_id, m_remoteEndpoint, m_writeQueue.size(), m_writing ? 1 : 0);
 
     if (!m_reportedClose) {
         m_reportedClose = true;

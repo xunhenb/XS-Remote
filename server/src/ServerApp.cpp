@@ -29,6 +29,7 @@
 #endif
 
 namespace ra::server {
+
 namespace {
 
 using nlohmann::json;
@@ -149,7 +150,6 @@ common::Result<void> ServerApp::start() {
         return common::Result<void>::failure(
             fmt::format("acceptor.open failed: {}", error.message()));
     }
-    m_acceptor.set_option(asio::ip::tcp::acceptor::reuse_address(true), error);
     if (error) {
         return common::Result<void>::failure(
             fmt::format("acceptor.set_option(SO_REUSEADDR) failed: {}", error.message()));
@@ -343,6 +343,10 @@ void ServerApp::sendError(
 
 void ServerApp::handleFrame(
     std::shared_ptr<Connection> connection, common::SignalFrame frame) {
+    if (connection) {
+        spdlog::debug("frame type={} from id={}", static_cast<int>(frame.type),
+                      connection->id());
+    }
     if (frame.type == common::SignalType::Ping) {
         json response{{"serverTimeMs", nowMilliseconds()}};
         const auto request = json::parse(frame.payload, nullptr, false);
@@ -1129,7 +1133,7 @@ void ServerApp::startAdminTimer() {
     if (::GetConsoleWindow() == nullptr) {
         return;
     }
-    std::cout << "管理控制台已就绪，输入 help 查看命令。\n";
+    std::cout << "管理控制台已就绪，输入 help 查看命令。\nxs> " << std::flush;
     m_adminTimer.expires_after(std::chrono::milliseconds(200));
     m_adminTimer.async_wait(
         [this](const std::error_code& error) { pollAdminConsole(error); });
@@ -1309,6 +1313,10 @@ std::string ServerApp::runAdminCommand(const std::string& command) {
             output = executeAdminCommand(command);
         } catch (const std::exception& ex) {
             output = std::string("命令执行失败: ") + ex.what();
+        }
+        // 网页端执行的命令同步回 cmd 终端，两边看到的是同一个终端。
+        if (::GetConsoleWindow() != nullptr) {
+            std::cout << "\nxs> " << command << '\n' << output << "xs> " << std::flush;
         }
         promise->set_value(std::move(output));
     });

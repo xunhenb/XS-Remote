@@ -21,6 +21,8 @@ struct ServerOptions {
     std::uint16_t adminPort = 8550;
     std::string adminToken;
     bool showConsole = false;
+    bool noConsole = false;
+    bool crashTest = false;  // 隐藏参数：触发一次崩溃，验证转储是否落盘  // --no-console：脱离控制台，纯后台运行
     bool openConsole = true;  // 双击启动时自动用默认浏览器打开控制台
 };
 

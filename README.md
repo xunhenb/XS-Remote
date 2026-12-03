@@ -30,8 +30,12 @@ C++20，Win32 + DirectX 11 + Dear ImGui，媒体走 UDP + H.264，输入走 KCP�
 
 ## 服务端网页控制台
 
-服务端是 **GUI 子系统程序：启动不弹 cmd 窗口**，管理统一走内置网页控制台
-（原控制台命令全部保留，页面输入框里照样能用）。
+服务端启动会带一个 **命令行终端**（cmd / Windows Terminal），可以直接敲管理命令；
+同时提供内置网页控制台。两边共用同一套命令，网页里执行的命令和输出会同步回显到终端，
+无论从哪边操作，看到的是同一个终端。
+
+- 不想要命令行窗口（服务 / 无人值守）：加 `--no-console` 脱离控制台，只写日志文件。
+- 重复启动：检测到实例已在运行时会打印提示并停住窗口（按任意键关闭），不会一闪而过。
 
 - **访问令牌**：首次启动会在 `data/admin_token.txt` 生成 48 位令牌（也可以用
   `--admin-token` 指定），日志里会打印一次带令牌的完整地址。页面首次打开要求输入令牌，
@@ -237,6 +241,32 @@ powershell -ExecutionPolicy Bypass -File .\tools\smoke_test.ps1 `
 ```
 
 结果记录：[docs/TEST_RESULTS.md](docs/TEST_RESULTS.md)。
+
+
+### 无独显 / 没有 QSV 的机器
+
+Win10 的 MF 软件 H.264 编码器 MFT 并不一定注册（本机实测
+`CoCreateInstance(CLSID_CMSH264EncoderMFT)` 返回 `0x80040154`）。
+这类机器必须在 exe 同目录放 OpenH264：
+
+```text
+XS Remote.exe
+openh264-2.5.0-win64.dll   （32 位是 win32.dll）
+```
+
+判断方法：看 `%LOCALAPPDATA%\RemoteAssist\logs\client.log` 里的
+`H.264 encoder: ...` 一行。如果出现
+`no usable H.264 encoder (MF or OpenH264)`，就是 DLL 没放对。
+CMake 构建会在 POST_BUILD 自动把 DLL 复制到 exe 旁边；
+MinGW 构建脚本也会复制。
+
+连上了但一直“等待远程画面”，按这个顺序查：
+
+1. 被控端日志有没有 `H.264 encoder:`；没有就是编码器没起来；
+2. 主控端会话栏的“丢包/码率”是否全 0；全 0 说明 UDP 没到，查防火墙
+   （客户端 UDP 41000–41050、服务端 UDP 8444）；
+3. 被控端日志有没有 `desktop duplication initialized` 或
+   `GDI desktop capture initialized`；没有就是抓屏失败。
 
 ## 限制（必读）
 

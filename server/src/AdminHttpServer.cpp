@@ -180,7 +180,6 @@ common::Result<void> AdminHttpServer::start() {
     if (error) {
         return common::Result<void>::failure("admin listen failed: " + error.message());
     }
-    m_acceptor.set_option(asio::socket_base::reuse_address(true), error);
     m_acceptor.bind(endpoint, error);
     if (error) {
         return common::Result<void>::failure("admin bind failed: " + error.message());

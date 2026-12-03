@@ -8,11 +8,15 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <cstdio>
+#include <ctime>
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <conio.h>
 #include <Windows.h>
+#include <dbghelp.h>
 #include <shellapi.h>
 #include <spdlog/spdlog.h>
 
@@ -28,6 +32,141 @@
 #define RA_VERSION "1.1.0"
 #endif
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 崩溃现场：未处理异常时写一份文本报告 + minidump 到日志目录。
+// 文本里带异常码、故障地址、加载模块和调用栈（有符号信息时给出函数名）。
+// ─────────────────────────────────────────────────────────────────────────────
+std::filesystem::path g_crashDirectory;
+
+std::string crashTimestamp() {
+    SYSTEMTIME now{};
+    ::GetLocalTime(&now);
+    char buffer[32]{};
+    std::snprintf(buffer, sizeof(buffer), "%04d%02d%02d-%02d%02d%02d",
+                  now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
+                  now.wSecond);
+    return buffer;
+}
+
+void writeCrashReport(EXCEPTION_POINTERS* info) {
+    if (g_crashDirectory.empty() || info == nullptr) {
+        return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(g_crashDirectory, error);
+
+    const std::string stamp = crashTimestamp();
+    const auto textPath = g_crashDirectory / ("crash-" + stamp + ".log");
+    const auto dumpPath = g_crashDirectory / ("crash-" + stamp + ".dmp");
+
+    const EXCEPTION_RECORD* record = info->ExceptionRecord;
+    const void* faultAddress = record != nullptr ? record->ExceptionAddress : nullptr;
+
+    // 故障模块
+    char moduleName[MAX_PATH]{};
+    if (faultAddress != nullptr) {
+        HMODULE module = nullptr;
+        if (::GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(faultAddress), &module) != FALSE && module != nullptr) {
+            ::GetModuleFileNameA(module, moduleName, MAX_PATH);
+        }
+    }
+
+    FILE* file = std::fopen(textPath.string().c_str(), "w");
+    if (file == nullptr) {
+        return;
+    }
+    std::fprintf(file, "XS Remote Server crash report\n");
+    std::fprintf(file, "time        : %s\n", stamp.c_str());
+    std::fprintf(file, "pid         : %lu\n", ::GetCurrentProcessId());
+    std::fprintf(file, "thread      : %lu\n", ::GetCurrentThreadId());
+    if (record != nullptr) {
+        std::fprintf(file, "exception   : 0x%08lX\n",
+                     static_cast<unsigned long>(record->ExceptionCode));
+        std::fprintf(file, "address     : %p\n", record->ExceptionAddress);
+        if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
+            record->NumberParameters >= 2) {
+            std::fprintf(file, "access      : %s %p\n",
+                         record->ExceptionInformation[0] == 0 ? "read" : "write",
+                         reinterpret_cast<void*>(record->ExceptionInformation[1]));
+        }
+    }
+    std::fprintf(file, "module      : %s\n\n", moduleName);
+
+    // 调用栈
+    HMODULE dbghelp = ::LoadLibraryW(L"dbghelp.dll");
+    if (dbghelp != nullptr) {
+        using SymInitializeFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
+        using SymFromAddrFn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
+        using SymCleanupFn = BOOL(WINAPI*)(HANDLE);
+        auto symInitialize = reinterpret_cast<SymInitializeFn>(
+            ::GetProcAddress(dbghelp, "SymInitialize"));
+        auto symFromAddr = reinterpret_cast<SymFromAddrFn>(
+            ::GetProcAddress(dbghelp, "SymFromAddr"));
+        auto symCleanup = reinterpret_cast<SymCleanupFn>(
+            ::GetProcAddress(dbghelp, "SymCleanup"));
+
+        void* frames[62]{};
+        const USHORT count = ::CaptureStackBackTrace(0, 62, frames, nullptr);
+        if (symInitialize != nullptr && symInitialize(::GetCurrentProcess(), nullptr, TRUE)) {
+            std::fprintf(file, "stack:\n");
+            for (USHORT index = 0; index < count; ++index) {
+                std::fprintf(file, "  #%02u %p", index, frames[index]);
+                if (symFromAddr != nullptr) {
+                    char storage[sizeof(SYMBOL_INFO) + 256]{};
+                    auto* symbol = reinterpret_cast<SYMBOL_INFO*>(storage);
+                    symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+                    symbol->MaxNameLen = 255;
+                    DWORD64 displacement = 0;
+                    if (symFromAddr(::GetCurrentProcess(),
+                                    reinterpret_cast<DWORD64>(frames[index]),
+                                    &displacement, symbol) != FALSE) {
+                        std::fprintf(file, "  %s+0x%llx", symbol->Name,
+                                     static_cast<unsigned long long>(displacement));
+                    }
+                }
+                std::fprintf(file, "\n");
+            }
+            if (symCleanup != nullptr) {
+                symCleanup(::GetCurrentProcess());
+            }
+        }
+
+        // minidump
+        using MiniDumpWriteDumpFn = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE,
+                                                  PMINIDUMP_EXCEPTION_INFORMATION,
+                                                  PMINIDUMP_USER_STREAM_INFORMATION,
+                                                  PMINIDUMP_CALLBACK_INFORMATION);
+        auto writeDump = reinterpret_cast<MiniDumpWriteDumpFn>(
+            ::GetProcAddress(dbghelp, "MiniDumpWriteDump"));
+        if (writeDump != nullptr) {
+            HANDLE dumpFile = ::CreateFileW(dumpPath.c_str(), GENERIC_WRITE, 0, nullptr,
+                                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (dumpFile != INVALID_HANDLE_VALUE) {
+                MINIDUMP_EXCEPTION_INFORMATION dumpInfo{};
+                dumpInfo.ThreadId = ::GetCurrentThreadId();
+                dumpInfo.ExceptionPointers = info;
+                dumpInfo.ClientPointers = FALSE;
+                const BOOL ok = writeDump(::GetCurrentProcess(), ::GetCurrentProcessId(),
+                                          dumpFile, MiniDumpNormal, &dumpInfo, nullptr,
+                                          nullptr);
+                ::CloseHandle(dumpFile);
+                std::fprintf(file, "\nminidump: %s (%s)\n", dumpPath.string().c_str(),
+                             ok != FALSE ? "ok" : "failed");
+            }
+        }
+        ::FreeLibrary(dbghelp);
+    }
+    std::fclose(file);
+}
+
+LONG WINAPI crashFilter(EXCEPTION_POINTERS* info) {
+    writeCrashReport(info);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 namespace {
 
 class LoggingGuard {
@@ -42,6 +181,15 @@ bool hasConsole() {
     return ::GetConsoleWindow() != nullptr;
 }
 
+void prepareConsole() {
+    if (!hasConsole()) {
+        return;
+    }
+    ::SetConsoleOutputCP(CP_UTF8);
+    ::SetConsoleCP(CP_UTF8);
+    ::SetConsoleTitleW(L"XS Remote Server");
+}
+
 void attachConsole() {
     if (hasConsole()) {
         return;
@@ -53,8 +201,16 @@ void attachConsole() {
     freopen_s(&stream, "CONOUT$", "w", stdout);
     freopen_s(&stream, "CONOUT$", "w", stderr);
     freopen_s(&stream, "CONIN$", "r", stdin);
-    ::SetConsoleTitleW(L"XS Remote Server");
+    prepareConsole();
     std::ios::sync_with_stdio();
+}
+
+void waitForExitIfConsole() {
+    if (!hasConsole()) {
+        return;
+    }
+    std::cout << "\n按任意键关闭此窗口…" << std::flush;
+    (void)::_getch();
 }
 
 void showFatal(const std::string& message) {
@@ -68,9 +224,11 @@ void showFatal(const std::string& message) {
         ::OutputDebugStringW(ra::common::toWide(message).c_str());
         return;
     }
-    const std::wstring wide = ra::common::toWide(message);
-    ::MessageBoxW(nullptr, wide.c_str(), L"XS Remote Server",
-                  MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    if (!hasConsole()) {
+        const std::wstring wide = ra::common::toWide(message);
+        ::MessageBoxW(nullptr, wide.c_str(), L"XS Remote Server",
+                      MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    }
 }
 
 std::string generateToken(std::size_t bytes = 24) {
@@ -152,7 +310,35 @@ bool consoleReachable(const std::string& host, std::uint16_t port) {
             FD_ZERO(&writeSet);
             FD_SET(socketHandle, &writeSet);
             timeval timeout{0, 250000};
-            reachable = ::select(0, nullptr, &writeSet, nullptr, &timeout) > 0;
+            if (::select(0, nullptr, &writeSet, nullptr, &timeout) > 0) {
+                const std::string request =
+                    "GET /healthz HTTP/1.1\r\nHost: " + host +
+                    "\r\nConnection: close\r\n\r\n";
+                ::send(socketHandle, request.data(), static_cast<int>(request.size()), 0);
+                // 响应头和 body 可能分两段到达，读到对端关闭为止。
+                std::string response;
+                for (int attempt = 0; attempt < 8; ++attempt) {
+                    fd_set readSet;
+                    FD_ZERO(&readSet);
+                    FD_SET(socketHandle, &readSet);
+                    timeval readTimeout{0, 120000};
+                    if (::select(0, &readSet, nullptr, nullptr, &readTimeout) <= 0) {
+                        break;
+                    }
+                    char buffer[512]{};
+                    const int received =
+                        ::recv(socketHandle, buffer, static_cast<int>(sizeof(buffer) - 1), 0);
+                    if (received <= 0) {
+                        break;
+                    }
+                    response.append(buffer, static_cast<std::size_t>(received));
+                    if (response.find("\r\n\r\nok") != std::string::npos) {
+                        break;
+                    }
+                }
+                reachable = response.find("HTTP/1.1 200") != std::string::npos &&
+                            response.find("ok") != std::string::npos;
+            }
         }
         ::closesocket(socketHandle);
     }
@@ -205,6 +391,7 @@ int runServer(int argc, char* argv[]) {
     if (!commandLine) {
         showFatal(std::string("参数错误: ") + commandLine.error() + "\n\n" +
                   server::serverUsage());
+        waitForExitIfConsole();
         return 2;
     }
     if (commandLine.value().showHelp) {
@@ -217,6 +404,12 @@ int runServer(int argc, char* argv[]) {
         }
         return 0;
     }
+    // --no-console：主动脱离控制台，日志只落文件（服务/无人值守用）。
+    if (commandLine.value().options.noConsole && hasConsole()) {
+        ::FreeConsole();
+    }
+    prepareConsole();
+
     if (commandLine.value().showVersion) {
         const std::string version = "XS Remote Server " + std::string(RA_VERSION);
         if (hasConsole()) {
@@ -231,7 +424,17 @@ int runServer(int argc, char* argv[]) {
     const auto paths = common::resolveAppPaths();
     if (!paths) {
         showFatal("无法解析应用目录: " + paths.error());
+        waitForExitIfConsole();
         return 1;
+    }
+
+    g_crashDirectory = paths.value().logDir;
+    ::SetUnhandledExceptionFilter(crashFilter);
+    ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+
+    if (commandLine.value().options.crashTest) {
+        spdlog::warn("--crash-test：触发一次访问违例，验证崩溃转储");
+        ::RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
     }
 
     const bool consoleAttached = hasConsole();
@@ -244,16 +447,24 @@ int runServer(int argc, char* argv[]) {
 #else
     loggerOptions.level = spdlog::level::info;
 #endif
+    if (const char* verbose = std::getenv("RA_LOG_DEBUG"); verbose != nullptr && *verbose == '1') {
+        loggerOptions.level = spdlog::level::debug;
+    }
 
     const auto loggerReady = common::initializeLogging(loggerOptions);
     if (!loggerReady) {
         showFatal("日志初始化失败: " + loggerReady.error());
+        waitForExitIfConsole();
         return 1;
     }
 
     LoggingGuard loggingGuard;
 
-    spdlog::info("XS Remote Server {} 启动（无控制台窗口，管理请用网页控制台）", RA_VERSION);
+    if (consoleAttached) {
+        spdlog::info("XS Remote Server {} 启动，管理控制台已连接（输入 help 查看命令）", RA_VERSION);
+    } else {
+        spdlog::info("XS Remote Server {} 启动（无控制台窗口，管理请用网页控制台）", RA_VERSION);
+    }
     spdlog::info("data directory: {}", paths.value().dataDir.string());
     spdlog::info("log directory:  {}", paths.value().logDir.string());
 
@@ -294,15 +505,21 @@ int runServer(int argc, char* argv[]) {
         }
 
         // 已经有一个实例在跑：不再重复启动，直接把控制台页面打开。
-        if (options.adminPort != 0 && options.openConsole && interactiveSession() &&
+        if (options.adminPort != 0 &&
             consoleReachable(adminDisplayHost, options.adminPort)) {
             const std::string url = "http://" + adminDisplayHost + ":" +
                                     std::to_string(options.adminPort) + "/" +
                                     adminUrlSuffix;
-            spdlog::info("检测到服务端已在运行，直接打开控制台: {}", url);
-            if (!openInBrowser(url)) {
-                spdlog::warn("打开浏览器失败，请手动访问 {}", url);
+            spdlog::info("服务端已在运行: {}", url);
+            if (hasConsole()) {
+                std::cout << "服务端已经在运行，控制台: " << url << "\n";
             }
+            if (options.openConsole && interactiveSession()) {
+                if (!openInBrowser(url)) {
+                    spdlog::warn("打开浏览器失败，请手动访问 {}", url);
+                }
+            }
+            waitForExitIfConsole();
             return 0;
         }
 
@@ -311,6 +528,7 @@ int runServer(int argc, char* argv[]) {
         if (!started) {
             spdlog::critical("server start failed: {}", started.error());
             showFatal("服务端启动失败: " + started.error());
+            waitForExitIfConsole();
             return 1;
         }
         if (tlsProxy) {
@@ -342,9 +560,6 @@ int runServer(int argc, char* argv[]) {
                                         std::to_string(admin->port()) + "/" +
                                         adminUrlSuffix;
                 spdlog::info("网页控制台: {}", url);
-                if (consoleAttached) {
-                    std::cout << "网页控制台: " << url << '\n';
-                }
                 // 双击启动（交互式会话）时自动用默认浏览器打开。
                 if (options.openConsole && interactiveSession()) {
                     if (openInBrowser(url)) {

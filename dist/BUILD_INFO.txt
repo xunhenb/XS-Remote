@@ -5,7 +5,7 @@ Build date: 2026-12-03 (client + server rebuilt, version 1.1.0)
 Host: Windows 10.0.26100 x64
 
 Client: XS Remote.exe (2,933,760 B)  ← 1.1.0：H.264 链路 + 新界面
-Server: XS Remote Server.exe (2,150,400 B)  ← 1.1.0：无 cmd 窗口 + 网页控制台 :8550（令牌认证，双击自动开浏览器）
+Server: XS Remote Server.exe (2,161,664 B)  ← 1.1.0：命令行终端 + 网页控制台 :8550（令牌认证，双击自动开浏览器）
 TLS runtime: OpenSSL 3 libssl-3-x64.dll / libcrypto-3-x64.dll
 Dev certificate: certs/server.crt + server.key (development only)
 

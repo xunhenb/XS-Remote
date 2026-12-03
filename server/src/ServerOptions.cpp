@@ -153,6 +153,14 @@ common::Result<ServerCommandLine> parseCommandLine(int argc, char* argv[]) {
             commandLine.options.showConsole = true;
             continue;
         }
+        if (argument == "--crash-test") {
+            commandLine.options.crashTest = true;
+            continue;
+        }
+        if (argument == "--no-console") {
+            commandLine.options.noConsole = true;
+            continue;
+        }
         if (argument == "--no-open-console") {
             commandLine.options.openConsole = false;
             continue;
@@ -199,7 +207,8 @@ std::string serverUsage() {
         "  --admin-bind <地址>    网页控制台监听地址，默认 127.0.0.1\n"
         "  --admin-port <端口>    网页控制台端口，默认 8550，0 = 关闭\n"
         "  --admin-token <令牌>   控制台访问令牌；绑非本机地址时必须设置\n"
-        "  --console              额外开一个命令行窗口（默认无窗口，不显示 cmd）\n"
+        "  --console              命令行窗口已默认打开；加这个参数无副作用（兼容旧脚本）\n"
+        "  --no-console           不显示命令行窗口，纯后台运行（服务/无人值守）\n"
         "  --no-open-console      启动时不自动打开浏览器（服务/脚本调用时用）\n"
         "  -h, --help             显示帮助\n"
         "  -v, --version          显示版本\n"

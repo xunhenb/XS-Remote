@@ -193,5 +193,7 @@ sc.exe start "XSRemoteServer"
 5. 轮换令牌：删掉 `admin_token.txt` 后重启服务端，或在启动参数里用 `--admin-token` 固定。
 6. 双击 exe 会自动用默认浏览器打开控制台；用脚本/服务启动时加 `--no-open-console`，
    避免在无人值守环境里拉起浏览器（服务在 session 0 时本身也不会打开）。
-7. 以 Windows 服务运行（`sc.exe create ... binPath= "...exe" --bind ... --admin-port 8550`）
+7. 服务/无人值守请加 `--no-console`（不弹命令行窗口，只写日志）；手工调试时直接双击即可，
+   窗口里可以敲管理命令，网页端执行的命令也会同步显示在这里。
+8. 以 Windows 服务运行（`sc.exe create ... binPath= "...exe" --bind ... --admin-port 8550`）
    时进程在 session 0，不会弹任何窗口；启动失败只写日志，不阻塞服务控制管理器。
